@@ -11,6 +11,8 @@ import {
   Flag,
   Clock,
   Tag,
+  Users,
+  Check,
 } from 'lucide-react';
 
 const TAG_COLORS = ['#E5A93C', '#22C55E', '#3B82F6', '#EC4899', '#10B981', '#F59E0B'];
@@ -19,6 +21,7 @@ export default function TaskDetailDrawer({
   task,
   statuses = [],
   members = [],
+  currentUser = null,
   onClose,
   onUpdateTask,
   onDeleteTask,
@@ -204,17 +207,45 @@ export default function TaskDetailDrawer({
           </div>
 
           <div>
-            <label className="block text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
-              Assignees
-            </label>
+            <div className="flex items-center justify-between mb-2">
+              <label className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                <Users className="w-3.5 h-3.5" /> Assignees ({(task.assignees || []).length})
+              </label>
+              <div className="flex items-center gap-2.5">
+                {currentUser &&
+                  !(task.assignees || []).some(
+                    (a) => String(a._id || a) === String(currentUser._id || currentUser.id)
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={() => toggleAssignee(currentUser._id || currentUser.id)}
+                      className="text-xs font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      Assign to me
+                    </button>
+                  )}
+                {(task.assignees || []).length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => onUpdateTask(task._id, { assignees: [] })}
+                    className="text-xs text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                  >
+                    Clear all
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="flex flex-wrap gap-2">
               {members.map((m) => {
                 const u = m.user;
                 if (!u) return null;
-                const active = (task.assignees || []).some((a) => (a._id || a) === u._id);
+                const active = (task.assignees || []).some((a) => String(a._id || a) === String(u._id));
+                const isMe = currentUser && String(u._id) === String(currentUser._id || currentUser.id);
                 return (
                   <button
                     key={u._id}
+                    type="button"
+                    title={u.title ? `${u.name} — ${u.title}` : u.name}
                     onClick={() => toggleAssignee(u._id)}
                     className={`flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs border transition cursor-pointer ${
                       active
@@ -226,9 +257,13 @@ export default function TaskDetailDrawer({
                       className="w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center text-white"
                       style={{ backgroundColor: u.avatarColor || '#D99B26' }}
                     >
-                      {u.name?.charAt(0)}
+                      {u.name?.charAt(0)?.toUpperCase()}
                     </span>
-                    {u.name}
+                    <span>
+                      {u.name}
+                      {isMe && <span className="ml-1 text-[10px] text-[var(--accent)]">(You)</span>}
+                    </span>
+                    {active && <Check className="w-3 h-3 text-[var(--accent)]" />}
                   </button>
                 );
               })}

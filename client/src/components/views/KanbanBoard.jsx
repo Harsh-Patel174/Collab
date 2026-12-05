@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Plus, Flag, Calendar, CheckSquare, MessageSquare, PenTool } from 'lucide-react';
+import { Plus, Flag, Calendar, CheckSquare, MessageSquare, PenTool, Users, UserCheck } from 'lucide-react';
+import AssigneePicker from '../AssigneePicker';
 
 const PRIORITY_META = {
   urgent: { label: 'Urgent', color: 'text-rose-400 bg-rose-500/15 border-rose-500/30' },
@@ -11,6 +12,8 @@ const PRIORITY_META = {
 export default function KanbanBoard({
   statuses = [],
   tasks = [],
+  members = [],
+  currentUser = null,
   onSelectTask,
   onUpdateTask,
   onQuickAddStatus,
@@ -20,6 +23,18 @@ export default function KanbanBoard({
   const [dragOverCol, setDragOverCol] = useState(null);
   const [inlineCol, setInlineCol] = useState(null);
   const [inlineTitle, setInlineTitle] = useState('');
+  const [assigneeFilter, setAssigneeFilter] = useState('all'); // 'all' | 'mine' | 'unassigned' | <userId>
+
+  const currentUserId = currentUser ? String(currentUser._id || currentUser.id) : '';
+  const memberUsers = members.map((m) => m.user).filter(Boolean);
+
+  const visibleTasks = tasks.filter((task) => {
+    const ids = (task.assignees || []).map((a) => String(a._id || a));
+    if (assigneeFilter === 'all') return true;
+    if (assigneeFilter === 'unassigned') return ids.length === 0;
+    if (assigneeFilter === 'mine') return Boolean(currentUserId && ids.includes(currentUserId));
+    return ids.includes(String(assigneeFilter));
+  });
 
   const handleDrop = (e, targetStatusId) => {
     e.preventDefault();
@@ -44,9 +59,75 @@ export default function KanbanBoard({
   };
 
   return (
-    <div className="h-full overflow-x-auto p-5 flex gap-4 items-start">
+    <div className="h-full flex flex-col overflow-hidden">
+      {/* Assignee Filter Strip */}
+      <div className="px-5 pt-3.5 pb-1 flex items-center gap-2 overflow-x-auto shrink-0">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mr-1 shrink-0">
+          <Users className="w-3.5 h-3.5" /> Assignees:
+        </span>
+        <button
+          type="button"
+          onClick={() => setAssigneeFilter('all')}
+          className={`px-2.5 py-1 rounded-full text-xs font-medium border transition cursor-pointer shrink-0 ${
+            assigneeFilter === 'all'
+              ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+              : 'bg-[var(--bg-surface)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          All ({tasks.length})
+        </button>
+        {currentUserId && (
+          <button
+            type="button"
+            onClick={() => setAssigneeFilter((prev) => (prev === 'mine' ? 'all' : 'mine'))}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border transition cursor-pointer shrink-0 ${
+              assigneeFilter === 'mine'
+                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                : 'bg-[var(--bg-surface)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <UserCheck className="w-3 h-3" /> Assigned to me
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setAssigneeFilter((prev) => (prev === 'unassigned' ? 'all' : 'unassigned'))}
+          className={`px-2.5 py-1 rounded-full text-xs font-medium border transition cursor-pointer shrink-0 ${
+            assigneeFilter === 'unassigned'
+              ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+              : 'bg-[var(--bg-surface)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          Unassigned
+        </button>
+        {memberUsers.map((u) => {
+          const active = assigneeFilter === String(u._id);
+          return (
+            <button
+              key={u._id}
+              type="button"
+              onClick={() => setAssigneeFilter((prev) => (prev === String(u._id) ? 'all' : String(u._id)))}
+              className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-0.5 rounded-full text-xs border transition cursor-pointer shrink-0 ${
+                active
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text-primary)] font-semibold'
+                  : 'bg-[var(--bg-surface)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <span
+                className="w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center text-white"
+                style={{ backgroundColor: u.avatarColor || '#D99B26' }}
+              >
+                {u.name?.charAt(0)?.toUpperCase()}
+              </span>
+              {u.name}
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="flex-1 overflow-x-auto px-5 py-3.5 flex gap-4 items-start">
       {statuses.map((col) => {
-        const colTasks = tasks.filter((t) => t.status === col.id);
+        const colTasks = visibleTasks.filter((t) => t.status === col.id);
         const isOver = dragOverCol === col.id;
 
         return (
@@ -200,18 +281,12 @@ export default function KanbanBoard({
 
                     {/* Footer: Assignees, Due Date, Comments */}
                     <div className="flex items-center justify-between pt-2 border-t border-[var(--border-color)]">
-                      <div className="flex -space-x-1.5">
-                        {task.assignees?.slice(0, 3).map((u) => (
-                          <div
-                            key={u._id}
-                            title={u.name}
-                            className="w-6 h-6 rounded-full border-2 border-[var(--bg-surface)] flex items-center justify-center text-[10px] font-bold text-white"
-                            style={{ backgroundColor: u.avatarColor || '#D99B26' }}
-                          >
-                            {u.name?.charAt(0)}
-                          </div>
-                        ))}
-                      </div>
+                      <AssigneePicker
+                        assignees={task.assignees || []}
+                        members={members}
+                        currentUser={currentUser}
+                        onChange={(nextAssignees) => onUpdateTask(task._id, { assignees: nextAssignees })}
+                      />
 
                       <div className="flex items-center gap-2.5 text-[11px] text-[var(--text-muted)]">
                         {task.comments?.length > 0 && (
@@ -247,6 +322,7 @@ export default function KanbanBoard({
           </div>
         );
       })}
+      </div>
     </div>
   );
 }

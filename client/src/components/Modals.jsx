@@ -11,6 +11,7 @@ import {
   Globe,
   Plus,
   Trash2,
+  Check,
 } from 'lucide-react';
 
 const COLORS = ['#E5A93C', '#22C55E', '#3B82F6', '#EC4899', '#10B981', '#F59E0B', '#EF4444'];
@@ -435,6 +436,7 @@ export function CreateTaskModal({
   open,
   statuses = [],
   members = [],
+  currentUser = null,
   defaultStatus = 'todo',
   defaultDueDate = '',
   onClose,
@@ -572,12 +574,37 @@ export function CreateTaskModal({
 
           {members.length > 0 && (
             <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1.5">Assignees</label>
+              <div className="flex items-center justify-between mb-1.5">
+                <label className="block text-xs font-medium text-[var(--text-secondary)]">
+                  Assignees ({assignees.length})
+                </label>
+                <div className="flex items-center gap-2">
+                  {currentUser && !assignees.includes(currentUser._id || currentUser.id) && (
+                    <button
+                      type="button"
+                      onClick={() => toggleAssignee(currentUser._id || currentUser.id)}
+                      className="text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      Assign to me
+                    </button>
+                  )}
+                  {assignees.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setAssignees([])}
+                      className="text-[11px] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
               <div className="flex flex-wrap gap-2">
                 {members.map((m) => {
                   const u = m.user;
                   if (!u) return null;
                   const selected = assignees.includes(u._id);
+                  const isMe = currentUser && String(u._id) === String(currentUser._id || currentUser.id);
                   return (
                     <button
                       key={u._id}
@@ -593,9 +620,13 @@ export function CreateTaskModal({
                         className="w-4 h-4 rounded-full text-[10px] font-bold flex items-center justify-center text-white"
                         style={{ backgroundColor: u.avatarColor || '#D99B26' }}
                       >
-                        {u.name?.charAt(0)}
+                        {u.name?.charAt(0)?.toUpperCase()}
                       </span>
-                      {u.name}
+                      <span>
+                        {u.name}
+                        {isMe && <span className="ml-1 text-[10px] text-[var(--accent)]">(You)</span>}
+                      </span>
+                      {selected && <Check className="w-3 h-3 text-[var(--accent)]" />}
                     </button>
                   );
                 })}

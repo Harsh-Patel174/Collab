@@ -96,13 +96,29 @@ export default function CalendarView({ tasks = [], statuses = [], onSelectTask, 
                   <button
                     key={t._id}
                     onClick={() => onSelectTask(t)}
-                    className="w-full text-left px-2 py-1 rounded-md text-[11px] font-medium truncate flex items-center gap-1.5 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-color)] text-[var(--text-primary)] cursor-pointer"
+                    className="w-full text-left px-2 py-1 rounded-md text-[11px] font-medium flex items-center justify-between gap-1.5 bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-color)] text-[var(--text-primary)] cursor-pointer"
                   >
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: statusColorMap[t.status] || '#E5A93C' }}
-                    />
-                    <span className="truncate">{t.title}</span>
+                    <span className="flex items-center gap-1.5 min-w-0">
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: statusColorMap[t.status] || '#E5A93C' }}
+                      />
+                      <span className="truncate">{t.title}</span>
+                    </span>
+                    {t.assignees?.length > 0 && (
+                      <span className="flex -space-x-1 shrink-0">
+                        {t.assignees.slice(0, 2).map((u) => (
+                          <span
+                            key={u._id}
+                            title={u.name}
+                            className="w-4 h-4 rounded-full text-[8px] font-bold flex items-center justify-center text-white border border-[var(--bg-surface)]"
+                            style={{ backgroundColor: u.avatarColor || '#D99B26' }}
+                          >
+                            {u.name?.charAt(0)}
+                          </span>
+                        ))}
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>

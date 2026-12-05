@@ -15,11 +15,16 @@ const populateTask = (query) =>
 
 router.get('/', async (req, res) => {
   try {
-    const { projectId, status, priority, search } = req.query;
+    const { projectId, status, priority, assignee, search } = req.query;
     const filter = {};
     if (projectId) filter.project = projectId;
     if (status) filter.status = status;
     if (priority) filter.priority = priority;
+    if (assignee === 'unassigned') {
+      filter.assignees = { $size: 0 };
+    } else if (assignee) {
+      filter.assignees = assignee;
+    }
     if (search) {
       filter.$or = [
         { title: { $regex: search, $options: 'i' } },
@@ -74,13 +79,17 @@ router.post('/', async (req, res) => {
 
     const populated = await populateTask(Task.findById(task._id));
     const proj = await Project.findById(project);
+    const assignedNames = (populated.assignees || []).map((u) => u.name).filter(Boolean);
 
     await logActivity({
       workspace: proj?.workspace,
       project,
       actor: req.user._id,
       actorName: req.user.name,
-      action: 'created task',
+      action:
+        assignedNames.length > 0
+          ? `created task (assigned to ${assignedNames.join(', ')})`
+          : 'created task',
       entityType: 'task',
       entityTitle: task.title,
     });
@@ -116,6 +125,7 @@ router.put('/:id', async (req, res) => {
     ];
 
     const previousStatus = task.status;
+    const previousAssignees = (task.assignees || []).map((a) => a.toString()).sort().join(',');
     for (const key of updatable) {
       if (req.body[key] !== undefined) {
         task[key] = req.body[key];
@@ -124,17 +134,38 @@ router.put('/:id', async (req, res) => {
     await task.save();
 
     const populated = await populateTask(Task.findById(task._id));
-    if (req.body.status && req.body.status !== previousStatus) {
+    const nextAssignees = (task.assignees || []).map((a) => a.toString()).sort().join(',');
+    const statusChanged = Boolean(req.body.status && req.body.status !== previousStatus);
+    const assigneesChanged = req.body.assignees !== undefined && nextAssignees !== previousAssignees;
+
+    if (statusChanged || assigneesChanged) {
       const proj = await Project.findById(task.project);
-      await logActivity({
-        workspace: proj?.workspace,
-        project: task.project,
-        actor: req.user._id,
-        actorName: req.user.name,
-        action: `moved task to ${req.body.status}`,
-        entityType: 'task',
-        entityTitle: task.title,
-      });
+      if (statusChanged) {
+        await logActivity({
+          workspace: proj?.workspace,
+          project: task.project,
+          actor: req.user._id,
+          actorName: req.user.name,
+          action: `moved task to ${req.body.status}`,
+          entityType: 'task',
+          entityTitle: task.title,
+        });
+      }
+      if (assigneesChanged) {
+        const assigneeNames = (populated.assignees || []).map((u) => u.name).filter(Boolean);
+        await logActivity({
+          workspace: proj?.workspace,
+          project: task.project,
+          actor: req.user._id,
+          actorName: req.user.name,
+          action:
+            assigneeNames.length > 0
+              ? `assigned task to ${assigneeNames.join(', ')}`
+              : 'unassigned task',
+          entityType: 'task',
+          entityTitle: task.title,
+        });
+      }
     }
 
     req.app.get('io')?.to(`project:${task.project}`).emit('task:updated', populated);

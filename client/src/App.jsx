@@ -304,6 +304,9 @@ function CollabeApp() {
   const handleUpdateTask = async (id, patch) => {
     const res = await api.updateTask(id, patch);
     setTasks((prev) => prev.map((t) => (t._id === id ? res.task : t)));
+    if (activeWorkspace?._id && (patch.status !== undefined || patch.assignees !== undefined)) {
+      api.getActivity(activeWorkspace._id).then((r) => setActivities(r.logs));
+    }
   };
 
   const handleDeleteTask = async (id) => {
@@ -530,6 +533,8 @@ function CollabeApp() {
             <KanbanBoard
               statuses={statuses}
               tasks={filteredTasks}
+              members={members}
+              currentUser={user}
               onSelectTask={(t) => setSelectedTaskId(t._id)}
               onUpdateTask={handleUpdateTask}
               onQuickAddStatus={handleQuickAddStatus}
@@ -541,6 +546,8 @@ function CollabeApp() {
             <TaskListView
               statuses={statuses}
               tasks={filteredTasks}
+              members={members}
+              currentUser={user}
               onSelectTask={(t) => setSelectedTaskId(t._id)}
               onUpdateTask={handleUpdateTask}
               onDeleteTask={handleDeleteTask}
@@ -634,6 +641,7 @@ function CollabeApp() {
         task={selectedTask}
         statuses={statuses}
         members={members}
+        currentUser={user}
         onClose={() => setSelectedTaskId(null)}
         onUpdateTask={handleUpdateTask}
         onDeleteTask={handleDeleteTask}
@@ -665,6 +673,7 @@ function CollabeApp() {
         open={taskModal.open}
         statuses={statuses}
         members={members}
+        currentUser={user}
         defaultStatus={taskModal.status}
         defaultDueDate={taskModal.dueDate}
         onClose={() => setTaskModal({ open: false, status: 'todo', dueDate: '' })}

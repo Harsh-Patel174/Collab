@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { ChevronDown, ChevronRight, Plus, Trash2, Flag, PenTool, CheckSquare } from 'lucide-react';
+import { ChevronDown, ChevronRight, Plus, Trash2, Flag, PenTool, CheckSquare, Users, UserCheck } from 'lucide-react';
+import AssigneePicker from '../AssigneePicker';
 
 const PRIORITY_COLORS = {
   urgent: 'text-rose-400',
@@ -11,6 +12,8 @@ const PRIORITY_COLORS = {
 export default function TaskListView({
   statuses = [],
   tasks = [],
+  members = [],
+  currentUser = null,
   onSelectTask,
   onUpdateTask,
   onDeleteTask,
@@ -19,6 +22,18 @@ export default function TaskListView({
 }) {
   const [collapsedGroups, setCollapsedGroups] = useState({});
   const [newTitles, setNewTitles] = useState({});
+  const [assigneeFilter, setAssigneeFilter] = useState('all');
+
+  const currentUserId = currentUser ? String(currentUser._id || currentUser.id) : '';
+  const memberUsers = members.map((m) => m.user).filter(Boolean);
+
+  const visibleTasks = tasks.filter((task) => {
+    const ids = (task.assignees || []).map((a) => String(a._id || a));
+    if (assigneeFilter === 'all') return true;
+    if (assigneeFilter === 'unassigned') return ids.length === 0;
+    if (assigneeFilter === 'mine') return Boolean(currentUserId && ids.includes(currentUserId));
+    return ids.includes(String(assigneeFilter));
+  });
 
   const toggleGroup = (id) => {
     setCollapsedGroups((prev) => ({ ...prev, [id]: !prev[id] }));
@@ -33,8 +48,73 @@ export default function TaskListView({
 
   return (
     <div className="h-full overflow-y-auto p-5 space-y-5">
+      {/* Assignee Filter Strip */}
+      <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mr-1 shrink-0">
+          <Users className="w-3.5 h-3.5" /> Assignees:
+        </span>
+        <button
+          type="button"
+          onClick={() => setAssigneeFilter('all')}
+          className={`px-2.5 py-1 rounded-full text-xs font-medium border transition cursor-pointer shrink-0 ${
+            assigneeFilter === 'all'
+              ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+              : 'bg-[var(--bg-surface)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          All ({tasks.length})
+        </button>
+        {currentUserId && (
+          <button
+            type="button"
+            onClick={() => setAssigneeFilter((prev) => (prev === 'mine' ? 'all' : 'mine'))}
+            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-medium border transition cursor-pointer shrink-0 ${
+              assigneeFilter === 'mine'
+                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                : 'bg-[var(--bg-surface)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <UserCheck className="w-3 h-3" /> Assigned to me
+          </button>
+        )}
+        <button
+          type="button"
+          onClick={() => setAssigneeFilter((prev) => (prev === 'unassigned' ? 'all' : 'unassigned'))}
+          className={`px-2.5 py-1 rounded-full text-xs font-medium border transition cursor-pointer shrink-0 ${
+            assigneeFilter === 'unassigned'
+              ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+              : 'bg-[var(--bg-surface)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+          }`}
+        >
+          Unassigned
+        </button>
+        {memberUsers.map((u) => {
+          const active = assigneeFilter === String(u._id);
+          return (
+            <button
+              key={u._id}
+              type="button"
+              onClick={() => setAssigneeFilter((prev) => (prev === String(u._id) ? 'all' : String(u._id)))}
+              className={`inline-flex items-center gap-1.5 pl-1 pr-2.5 py-0.5 rounded-full text-xs border transition cursor-pointer shrink-0 ${
+                active
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text-primary)] font-semibold'
+                  : 'bg-[var(--bg-surface)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <span
+                className="w-5 h-5 rounded-full text-[10px] font-bold flex items-center justify-center text-white"
+                style={{ backgroundColor: u.avatarColor || '#D99B26' }}
+              >
+                {u.name?.charAt(0)?.toUpperCase()}
+              </span>
+              {u.name}
+            </button>
+          );
+        })}
+      </div>
+
       {statuses.map((group) => {
-        const groupTasks = tasks.filter((t) => t.status === group.id);
+        const groupTasks = visibleTasks.filter((t) => t.status === group.id);
         const isCollapsed = collapsedGroups[group.id];
 
         return (
@@ -110,21 +190,14 @@ export default function TaskListView({
                         className="grid grid-cols-4 gap-4 items-center md:w-96 shrink-0"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <div className="flex justify-center -space-x-1.5">
-                          {task.assignees?.length > 0 ? (
-                            task.assignees.slice(0, 3).map((u) => (
-                              <div
-                                key={u._id}
-                                title={u.name}
-                                className="w-6 h-6 rounded-full border-2 border-[var(--bg-surface)] flex items-center justify-center text-[10px] font-bold text-white"
-                                style={{ backgroundColor: u.avatarColor || '#D99B26' }}
-                              >
-                                {u.name?.charAt(0)}
-                              </div>
-                            ))
-                          ) : (
-                            <span className="text-xs text-[var(--text-muted)]">—</span>
-                          )}
+                        <div className="flex justify-center">
+                          <AssigneePicker
+                            assignees={task.assignees || []}
+                            members={members}
+                            currentUser={currentUser}
+                            align="center"
+                            onChange={(nextAssignees) => onUpdateTask(task._id, { assignees: nextAssignees })}
+                          />
                         </div>
 
                         <div className="flex justify-center">
