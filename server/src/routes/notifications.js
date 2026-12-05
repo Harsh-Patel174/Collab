@@ -5,16 +5,25 @@ import { requireAuth } from '../middleware/auth.js';
 const router = express.Router();
 router.use(requireAuth);
 
+const TEN_DAYS_MS = 10 * 24 * 60 * 60 * 1000;
+
 router.get('/', async (req, res) => {
   try {
+    const cutoff = new Date(Date.now() - TEN_DAYS_MS);
+    await Notification.deleteMany({ recipient: req.user._id, createdAt: { $lt: cutoff } });
+
     const [notifications, unreadCount] = await Promise.all([
-      Notification.find({ recipient: req.user._id })
+      Notification.find({ recipient: req.user._id, createdAt: { $gte: cutoff } })
         .populate('actor', 'name email avatarColor title')
         .populate('project', 'name color icon')
         .populate('workspace', 'name color')
         .sort({ createdAt: -1 })
         .limit(40),
-      Notification.countDocuments({ recipient: req.user._id, read: false }),
+      Notification.countDocuments({
+        recipient: req.user._id,
+        read: false,
+        createdAt: { $gte: cutoff },
+      }),
     ]);
 
     res.json({ notifications, unreadCount });

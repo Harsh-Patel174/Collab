@@ -865,6 +865,9 @@ export default function TopBar({
                   </div>
                 )}
               </div>
+              <div className="px-3.5 py-2 border-t border-[var(--border-color)] bg-[var(--bg-sidebar)] text-[10px] text-[var(--text-muted)] text-center">
+                Notifications are automatically deleted after 10 days
+              </div>
             </div>
           )}
         </div>

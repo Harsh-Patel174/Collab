@@ -31,6 +31,9 @@ const notificationSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+const NOTIFICATION_TTL_SECONDS = 10 * 24 * 60 * 60; // Auto-delete after 10 days
+
 notificationSchema.index({ recipient: 1, createdAt: -1 });
+notificationSchema.index({ createdAt: 1 }, { expireAfterSeconds: NOTIFICATION_TTL_SECONDS });
 
 export const Notification = mongoose.model('Notification', notificationSchema);
