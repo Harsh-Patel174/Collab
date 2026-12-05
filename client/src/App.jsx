@@ -108,9 +108,7 @@ function CollabeApp() {
   }, []);
 
   useEffect(() => {
-    if (activeProject?._id) {
-      loadProjectData(activeProject._id);
-    }
+    loadProjectData(activeProject?._id || null);
   }, [activeProject?._id, loadProjectData]);
 
   // Real-time Socket.IO task updates for activeProject
@@ -277,7 +275,11 @@ function CollabeApp() {
   const handleDeleteProject = async (id) => {
     if (!window.confirm('Delete this space and all its tasks and design boards?')) return;
     await api.deleteProject(id);
+    const remaining = projects.filter((p) => p._id !== id);
     await loadProjects(activeWorkspace._id);
+    if (remaining.length === 0 && activeView !== 'team') {
+      setActiveView('spaces');
+    }
   };
 
   // Task CRUD handlers

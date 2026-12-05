@@ -379,18 +379,16 @@ export default function Sidebar({
                     >
                       <Edit3 className="w-3 h-3" />
                     </button>
-                    {projects.length > 1 && (
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onDeleteProject(proj._id);
-                        }}
-                        title="Delete Space"
-                        className="p-1 text-[var(--text-muted)] hover:text-rose-400 rounded"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
-                    )}
+                    <button
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDeleteProject(proj._id);
+                      }}
+                      title="Delete Space"
+                      className="p-1 text-[var(--text-muted)] hover:text-rose-400 rounded cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
                   </div>
                 </div>
               );
@@ -447,19 +445,17 @@ export default function Sidebar({
             <Copy className="w-3.5 h-3.5 text-[var(--accent)]" />
             Duplicate
           </button>
-          {projects.length > 1 && (
-            <button
-              onClick={() => {
-                const target = spaceMenu.proj;
-                setSpaceMenu(null);
-                onDeleteProject(target._id);
-              }}
-              className="w-full px-3 py-2 flex items-center gap-2 text-left text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Delete
-            </button>
-          )}
+          <button
+            onClick={() => {
+              const target = spaceMenu.proj;
+              setSpaceMenu(null);
+              onDeleteProject(target._id);
+            }}
+            className="w-full px-3 py-2 flex items-center gap-2 text-left text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Delete
+          </button>
         </div>
       )}
 

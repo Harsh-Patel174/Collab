@@ -221,15 +221,13 @@ export default function SpacesView({
                     >
                       <Copy className="w-3.5 h-3.5" />
                     </button>
-                    {projects.length > 1 && (
-                      <button
-                        onClick={() => onDeleteSpace(proj._id)}
-                        title="Delete Space"
-                        className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    )}
+                    <button
+                      onClick={() => onDeleteSpace(proj._id)}
+                      title="Delete Space"
+                      className="p-1.5 rounded-lg text-[var(--text-muted)] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
                   </div>
 
                   <button
