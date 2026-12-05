@@ -84,6 +84,8 @@ export default function DocsView({
 
   // Docs Board Create / Rename modal + Board tab context menu
   const [boardModal, setBoardModal] = useState({ open: false, editing: null, title: '' });
+  const [boardBusy, setBoardBusy] = useState(false);
+  const [boardError, setBoardError] = useState('');
   const [boardTabMenu, setBoardTabMenu] = useState(null);
 
   // Floating card drag + right-click edit state
@@ -124,7 +126,9 @@ export default function DocsView({
   // Cards belonging to the active Docs Board (or unassigned if no board matched)
   const boardDocs = activeBoard
     ? filteredDocs.filter(
-        (d) => d.docsBoard === activeBoard._id || (!d.docsBoard && docsBoards.length === 1)
+        (d) =>
+          String(d.docsBoard || '') === String(activeBoard._id) ||
+          (!d.docsBoard && docsBoards.length === 1)
       )
     : [];
 
@@ -294,7 +298,9 @@ export default function DocsView({
       const a = document.createElement('a');
       a.href = doc.fileData;
       a.download = doc.fileName || doc.title || 'document';
+      document.body.appendChild(a);
       a.click();
+      a.remove();
       return;
     }
     const text = doc.content || `# ${doc.title}\n`;
@@ -304,27 +310,35 @@ export default function DocsView({
     a.href = url;
     const safeName = (doc.title || 'document').replace(/[^a-z0-9._-]+/gi, '-').toLowerCase();
     a.download = safeName.endsWith('.md') || safeName.endsWith('.txt') ? safeName : `${safeName}.md`;
+    document.body.appendChild(a);
     a.click();
+    a.remove();
     URL.revokeObjectURL(url);
   };
 
   const createClassicDoc = async () => {
     setShowNewDocOptions(false);
     setViewMode('editor');
-    const created = await onCreateDoc({
-      title: 'Untitled Spec Doc',
-      docType: 'note',
-      content: '# New Document\n\nStart writing...',
-      boardX: 40 + (docs.length % 4) * 244,
-      boardY: 56 + Math.floor(docs.length / 4) * 280,
-      cardColor: '#1D63FF',
-    });
-    if (created?._id) setSelectedId(created._id);
+    setUploadError('');
+    try {
+      const created = await onCreateDoc({
+        title: 'Untitled Spec Doc',
+        docType: 'note',
+        content: '# New Document\n\nStart writing...',
+        boardX: 40 + (docs.length % 4) * 244,
+        boardY: 56 + Math.floor(docs.length / 4) * 280,
+        cardColor: '#1D63FF',
+      });
+      if (created?._id) setSelectedId(created._id);
+    } catch (err) {
+      setUploadError(err.message || 'Failed to create document');
+    }
   };
 
   const openNewBoardModal = () => {
     setShowNewDocOptions(false);
     setViewMode('board');
+    setBoardError('');
     setBoardModal({
       open: true,
       editing: null,
@@ -333,38 +347,52 @@ export default function DocsView({
   };
 
   const addCardToActiveBoard = async () => {
-    const board = await ensureActiveBoard();
-    if (!board) return;
-    const countOnBoard = docs.filter((d) => d.docsBoard === board._id).length;
-    const created = await onCreateDoc({
-      title: 'New Board Document',
-      docsBoard: board._id,
-      docType: 'note',
-      content: 'Right-click to edit title & color, or upload a file.',
-      boardX: Math.round((-pan.x + 120 + (countOnBoard % 3) * 260) / zoom),
-      boardY: Math.round((-pan.y + 100 + Math.floor(countOnBoard / 3) * 260) / zoom),
-      cardColor: '#00A6F4',
-    });
-    if (created?._id) setSelectedId(created._id);
+    setUploadError('');
+    try {
+      const board = await ensureActiveBoard();
+      if (!board) return;
+      const countOnBoard = docs.filter((d) => String(d.docsBoard || '') === String(board._id)).length;
+      const created = await onCreateDoc({
+        title: 'New Board Document',
+        docsBoard: board._id,
+        docType: 'note',
+        content: 'Right-click to edit title & color, or upload a file.',
+        boardX: Math.round((-pan.x + 120 + (countOnBoard % 3) * 260) / zoom),
+        boardY: Math.round((-pan.y + 100 + Math.floor(countOnBoard / 3) * 260) / zoom),
+        cardColor: '#00A6F4',
+      });
+      if (created?._id) setSelectedId(created._id);
+    } catch (err) {
+      setUploadError(err.message || 'Failed to add board card');
+    }
   };
 
-  // Infinite Canvas Wheel Zoom + Pan + Card Drag handlers
-  const handleBoardWheel = (e) => {
-    e.preventDefault();
-    const rect = boardRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const mouseX = e.clientX - rect.left;
-    const mouseY = e.clientY - rect.top;
-    const factor = e.deltaY < 0 ? 1.09 : 0.92;
-    const nextZoom = Math.min(2.5, Math.max(0.25, zoom * factor));
-    const wx = (mouseX - pan.x) / zoom;
-    const wy = (mouseY - pan.y) / zoom;
-    setPan({
-      x: mouseX - wx * nextZoom,
-      y: mouseY - wy * nextZoom,
-    });
-    setZoom(nextZoom);
-  };
+  // Non-passive wheel zoom listener on boardRef
+  useEffect(() => {
+    const el = boardRef.current;
+    if (!el || viewMode !== 'board') return;
+    const onWheel = (e) => {
+      e.preventDefault();
+      const rect = el.getBoundingClientRect();
+      const mouseX = e.clientX - rect.left;
+      const mouseY = e.clientY - rect.top;
+      const factor = e.deltaY < 0 ? 1.09 : 0.92;
+      setZoom((prevZoom) => {
+        const nextZoom = Math.min(2.5, Math.max(0.25, prevZoom * factor));
+        setPan((prevPan) => {
+          const wx = (mouseX - prevPan.x) / prevZoom;
+          const wy = (mouseY - prevPan.y) / prevZoom;
+          return {
+            x: mouseX - wx * nextZoom,
+            y: mouseY - wy * nextZoom,
+          };
+        });
+        return nextZoom;
+      });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, [viewMode, activeBoard?._id]);
 
   const handleBoardPointerDown = (e) => {
     if (e.button === 2) return;
@@ -400,6 +428,8 @@ export default function DocsView({
       startY: e.clientY,
       origX: pos.x,
       origY: pos.y,
+      lastX: pos.x,
+      lastY: pos.y,
       moved: false,
     };
   };
@@ -423,6 +453,8 @@ export default function DocsView({
     }
     const nx = Math.round(d.origX + dx);
     const ny = Math.round(d.origY + dy);
+    d.lastX = nx;
+    d.lastY = ny;
 
     setDragPositions((prev) => ({
       ...prev,
@@ -435,9 +467,10 @@ export default function DocsView({
     if (!d) return;
     dragRef.current = null;
     if (d.mode === 'card' && d.moved) {
-      const pos = dragPositions[d.docId];
-      if (pos) {
-        await onUpdateDoc(d.docId, { boardX: pos.x, boardY: pos.y });
+      try {
+        await onUpdateDoc(d.docId, { boardX: d.lastX, boardY: d.lastY });
+      } catch (err) {
+        setUploadError(err.message || 'Failed to save card position');
       }
     }
   };
@@ -748,13 +781,13 @@ export default function DocsView({
           ) : (
             <div
               ref={boardRef}
-              onWheel={handleBoardWheel}
               onPointerDown={handleBoardPointerDown}
               onPointerMove={handleBoardPointerMove}
               onPointerUp={handleBoardPointerUp}
+              onPointerCancel={handleBoardPointerUp}
               onPointerLeave={handleBoardPointerUp}
               data-docs-bg="true"
-              className={`flex-1 relative overflow-hidden select-none cursor-grab active:cursor-grabbing ${
+              className={`flex-1 relative overflow-hidden select-none touch-none cursor-grab active:cursor-grabbing ${
                 showGrid ? 'canvas-dot-grid' : ''
               }`}
               style={{
@@ -855,7 +888,7 @@ export default function DocsView({
                         top: pos.y,
                         pointerEvents: 'auto',
                       }}
-                      className="absolute min-w-[210px] max-w-[280px] min-h-[220px] rounded-[26px] bg-[#141416] dark:bg-[#141416] text-white border border-white/10 shadow-2xl flex flex-col justify-between overflow-hidden cursor-grab active:cursor-grabbing z-20 transition-shadow hover:shadow-[0_20px_50px_rgba(0,0,0,0.45)]"
+                      className="absolute touch-none min-w-[210px] max-w-[280px] min-h-[220px] rounded-[26px] bg-[#141416] dark:bg-[#141416] text-white border border-white/10 shadow-2xl flex flex-col justify-between overflow-hidden cursor-grab active:cursor-grabbing z-20 transition-shadow hover:shadow-[0_20px_50px_rgba(0,0,0,0.45)]"
                     >
                       {/* Card Top Content */}
                       <div className="p-5 flex-1 flex flex-col">
@@ -1156,16 +1189,29 @@ export default function DocsView({
               onSubmit={async (e) => {
                 e.preventDefault();
                 if (!boardModal.title.trim()) return;
-                if (boardModal.editing) {
-                  await onUpdateDocsBoard(boardModal.editing._id, { title: boardModal.title.trim() });
-                } else {
-                  await onCreateDocsBoard(boardModal.title.trim());
-                  setViewMode('board');
+                setBoardError('');
+                setBoardBusy(true);
+                try {
+                  if (boardModal.editing) {
+                    await onUpdateDocsBoard(boardModal.editing._id, { title: boardModal.title.trim() });
+                  } else {
+                    await onCreateDocsBoard(boardModal.title.trim());
+                    setViewMode('board');
+                  }
+                  setBoardModal({ open: false, editing: null, title: '' });
+                } catch (err) {
+                  setBoardError(err.message || 'Failed to save Docs Board');
+                } finally {
+                  setBoardBusy(false);
                 }
-                setBoardModal({ open: false, editing: null, title: '' });
               }}
               className="space-y-4"
             >
+              {boardError && (
+                <div className="p-2.5 rounded-lg bg-rose-500/10 border border-rose-500/30 text-rose-400 text-xs">
+                  {boardError}
+                </div>
+              )}
               <input
                 type="text"
                 autoFocus
@@ -1178,16 +1224,20 @@ export default function DocsView({
               <div className="flex justify-end gap-2">
                 <button
                   type="button"
-                  onClick={() => setBoardModal({ open: false, editing: null, title: '' })}
+                  onClick={() => {
+                    setBoardError('');
+                    setBoardModal({ open: false, editing: null, title: '' });
+                  }}
                   className="px-3.5 py-2 rounded-lg bg-[var(--bg-elevated)] text-xs text-[var(--text-primary)] cursor-pointer"
                 >
                   Cancel
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold cursor-pointer"
+                  disabled={boardBusy}
+                  className="px-4 py-2 rounded-lg bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-xs font-semibold cursor-pointer disabled:opacity-60"
                 >
-                  {boardModal.editing ? 'Save' : 'Create'}
+                  {boardBusy ? 'Saving...' : boardModal.editing ? 'Save' : 'Create'}
                 </button>
               </div>
             </form>

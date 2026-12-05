@@ -347,7 +347,7 @@ function CollabeApp() {
 
   // Doc CRUD handlers
   const handleCreateDoc = async (payload) => {
-    if (!activeProject) return null;
+    if (!activeProject) throw new Error('Please create or select a Space first.');
     const res = await api.createDoc({ ...payload, project: activeProject._id });
     setDocs((prev) => [res.doc, ...prev]);
     return res.doc;
@@ -365,7 +365,7 @@ function CollabeApp() {
 
   // Docs Board CRUD handlers
   const handleCreateDocsBoard = async (title) => {
-    if (!activeProject) return null;
+    if (!activeProject) throw new Error('Please create or select a Space first.');
     const res = await api.createDocsBoard({ project: activeProject._id, title });
     setDocsBoards((prev) => [...prev, res.board]);
     setActiveDocsBoardId(res.board._id);
