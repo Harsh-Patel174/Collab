@@ -38,6 +38,8 @@ function CollabeApp() {
   const [targetChatChannelId, setTargetChatChannelId] = useState(null);
   const [targetDocSelection, setTargetDocSelection] = useState(null);
   const [chatToast, setChatToast] = useState(null);
+  const [notifications, setNotifications] = useState([]);
+  const [notifToast, setNotifToast] = useState(null);
   const [highlightElementId, setHighlightElementId] = useState(null);
   const [selectedTaskId, setSelectedTaskId] = useState(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -63,6 +65,12 @@ function CollabeApp() {
   useEffect(() => {
     if (user) {
       loadWorkspaces();
+      api
+        .getNotifications()
+        .then((res) => setNotifications(res.notifications || []))
+        .catch(() => {});
+    } else {
+      setNotifications([]);
     }
   }, [user, loadWorkspaces]);
 
@@ -189,6 +197,104 @@ function CollabeApp() {
       socket.off('chat:notification', onChatNotification);
     };
   }, [activeWorkspace?._id, user, activeView, activeChatChannelId]);
+
+  // Real-time user-level notifications (tasks, comments, workspace invites, chats)
+  useEffect(() => {
+    const uid = user?.id || user?._id;
+    if (!uid) return;
+    const socket = getSocket();
+    socket.emit('user:join', uid);
+
+    let timer = null;
+    const onNewNotification = (notif) => {
+      if (!notif?._id) return;
+      setNotifications((prev) =>
+        prev.some((n) => n._id === notif._id) ? prev : [notif, ...prev].slice(0, 40)
+      );
+      if (notif.type !== 'chat_message') {
+        setNotifToast(notif);
+        clearTimeout(timer);
+        timer = setTimeout(() => setNotifToast(null), 4500);
+      }
+    };
+
+    socket.on('notification:new', onNewNotification);
+    return () => {
+      clearTimeout(timer);
+      socket.emit('user:leave', uid);
+      socket.off('notification:new', onNewNotification);
+    };
+  }, [user]);
+
+  const unreadNotifCount = useMemo(
+    () => notifications.filter((n) => !n.read).length,
+    [notifications]
+  );
+
+  const handleMarkNotificationRead = async (id) => {
+    setNotifications((prev) => prev.map((n) => (n._id === id ? { ...n, read: true } : n)));
+    try {
+      await api.markNotificationRead(id);
+    } catch {
+      // ignore optimistic sync failure
+    }
+  };
+
+  const handleMarkAllNotificationsRead = async () => {
+    setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
+    try {
+      await api.markAllNotificationsRead();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleDeleteNotification = async (id) => {
+    setNotifications((prev) => prev.filter((n) => n._id !== id));
+    try {
+      await api.deleteNotification(id);
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleClearNotifications = async () => {
+    setNotifications([]);
+    try {
+      await api.clearNotifications();
+    } catch {
+      // ignore
+    }
+  };
+
+  const handleOpenNotification = async (notif) => {
+    if (!notif) return;
+    if (!notif.read) {
+      handleMarkNotificationRead(notif._id);
+    }
+
+    if (notif.workspace?._id && notif.workspace._id !== activeWorkspace?._id) {
+      const targetWs = workspaces.find((w) => w._id === notif.workspace._id);
+      if (targetWs) setActiveWorkspace(targetWs);
+    }
+    if (notif.project?._id && notif.project._id !== activeProject?._id) {
+      const targetProj = projects.find((p) => p._id === notif.project._id);
+      if (targetProj) setActiveProject(targetProj);
+    }
+
+    if (notif.entityType === 'task' && notif.entityId) {
+      setSelectedTaskId(notif.entityId);
+      if (activeView === 'spaces' || activeView === 'team' || activeView === 'chat') {
+        setActiveView('board');
+      }
+    } else if (notif.entityType === 'chat' && notif.entityId) {
+      setTargetChatChannelId(notif.entityId);
+      clearChannelUnread(notif.entityId);
+      setActiveView('chat');
+    } else if (notif.entityType === 'workspace') {
+      setActiveView('team');
+    }
+  };
 
   const clearChannelUnread = useCallback((channelId) => {
     if (!channelId) return;
@@ -499,6 +605,13 @@ function CollabeApp() {
           }}
           onSelectProject={setActiveProject}
           onEditProject={(proj) => setProjModal({ open: true, editing: proj })}
+          notifications={notifications}
+          unreadNotifCount={unreadNotifCount}
+          onOpenNotification={handleOpenNotification}
+          onMarkNotificationRead={handleMarkNotificationRead}
+          onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+          onDeleteNotification={handleDeleteNotification}
+          onClearNotifications={handleClearNotifications}
         />
 
         <main className="flex-1 overflow-hidden">
@@ -667,6 +780,38 @@ function CollabeApp() {
         onClose={() => setTaskModal({ open: false, status: 'todo', dueDate: '' })}
         onCreate={handleCreateTask}
       />
+
+      {/* Live Task / Workspace Notification Toast */}
+      {notifToast && (
+        <div
+          onClick={() => {
+            const target = notifToast;
+            setNotifToast(null);
+            handleOpenNotification(target);
+          }}
+          className={`fixed right-5 z-50 w-80 rounded-2xl bg-[var(--bg-surface)] border border-[var(--accent-border)] shadow-2xl p-3.5 flex items-start gap-3 cursor-pointer hover:bg-[var(--bg-elevated)] transition ${
+            chatToast ? 'bottom-28' : 'bottom-5'
+          }`}
+        >
+          <div
+            className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 mt-0.5"
+            style={{ backgroundColor: notifToast.actor?.avatarColor || '#E5A93C' }}
+          >
+            {notifToast.actor?.name?.charAt(0)?.toUpperCase() || '!'}
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold text-[var(--text-primary)] truncate">
+              {notifToast.actor?.name || 'Collab'}{' '}
+              <span className="font-normal text-[var(--text-secondary)]">{notifToast.title}</span>
+            </div>
+            {notifToast.message && (
+              <p className="text-xs text-[var(--accent)] truncate mt-0.5 font-medium">
+                {notifToast.message}
+              </p>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Live Chat Message Toast Notification */}
       {chatToast && (

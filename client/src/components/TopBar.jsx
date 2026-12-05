@@ -19,6 +19,11 @@ import {
   FolderKanban,
   Hash,
   Settings2,
+  Bell,
+  CheckCheck,
+  UserCheck,
+  UserPlus,
+  Trash2,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { api } from '../lib/api';
@@ -59,16 +64,47 @@ export default function TopBar({
   onOpenChatChannel,
   onSelectProject,
   onEditProject,
+  notifications = [],
+  unreadNotifCount = 0,
+  onOpenNotification,
+  onMarkNotificationRead,
+  onMarkAllNotificationsRead,
+  onDeleteNotification,
+  onClearNotifications,
 }) {
   const { theme, toggleTheme } = useTheme();
   const [usersPopoverOpen, setUsersPopoverOpen] = useState(false);
   const [hoveredUserId, setHoveredUserId] = useState(null);
+  const [notifOpen, setNotifOpen] = useState(false);
+  const [notifFilter, setNotifFilter] = useState('all'); // 'all' | 'unread'
   const [searchFocused, setSearchFocused] = useState(false);
   const [chatResults, setChatResults] = useState({ channels: [], messages: [] });
   const profileWrapRef = useRef(null);
+  const notifWrapRef = useRef(null);
   const searchWrapRef = useRef(null);
   const searchInputRef = useRef(null);
   const hoverTimerRef = useRef(null);
+
+  const formatRelTime = (dateStr) => {
+    if (!dateStr) return '';
+    const diff = Math.max(0, Math.floor((Date.now() - new Date(dateStr).getTime()) / 1000));
+    if (diff < 60) return 'Just now';
+    if (diff < 3600) return `${Math.floor(diff / 60)}m ago`;
+    if (diff < 86400) return `${Math.floor(diff / 3600)}h ago`;
+    return `${Math.floor(diff / 86400)}d ago`;
+  };
+
+  const getNotifIcon = (type) => {
+    if (type === 'task_assigned') return <UserCheck className="w-3 h-3 text-[var(--accent)]" />;
+    if (type === 'task_comment' || type === 'chat_message')
+      return <MessageSquare className="w-3 h-3 text-sky-400" />;
+    if (type === 'workspace_invite' || type === 'role_updated')
+      return <UserPlus className="w-3 h-3 text-emerald-400" />;
+    return <Bell className="w-3 h-3 text-[var(--accent)]" />;
+  };
+
+  const visibleNotifs =
+    notifFilter === 'unread' ? notifications.filter((n) => !n.read) : notifications;
 
   const cancelHoverClose = () => {
     clearTimeout(hoverTimerRef.current);
@@ -90,6 +126,9 @@ export default function TopBar({
       if (profileWrapRef.current && !profileWrapRef.current.contains(e.target)) {
         setUsersPopoverOpen(false);
       }
+      if (notifWrapRef.current && !notifWrapRef.current.contains(e.target)) {
+        setNotifOpen(false);
+      }
       if (searchWrapRef.current && !searchWrapRef.current.contains(e.target)) {
         setSearchFocused(false);
       }
@@ -103,6 +142,7 @@ export default function TopBar({
       if (e.key === 'Escape') {
         setUsersPopoverOpen(false);
         setHoveredUserId(null);
+        setNotifOpen(false);
         setSearchFocused(false);
         searchInputRef.current?.blur();
       }
@@ -642,6 +682,192 @@ export default function TopBar({
             )}
           </div>
         )}
+
+        {/* Notifications Center */}
+        <div ref={notifWrapRef} className="relative flex items-center">
+          <button
+            type="button"
+            onClick={() => {
+              setNotifOpen((v) => !v);
+              setUsersPopoverOpen(false);
+              setHoveredUserId(null);
+            }}
+            title="Notifications"
+            aria-label="Notifications"
+            className={`relative p-2 rounded-lg border transition cursor-pointer ${
+              notifOpen
+                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
+                : 'bg-[var(--bg-surface)] hover:bg-[var(--bg-hover)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Bell className="w-4 h-4" />
+            {unreadNotifCount > 0 && (
+              <span className="min-w-[17px] h-[17px] px-1 rounded-full bg-rose-500 text-white text-[9px] font-bold flex items-center justify-center absolute -top-1.5 -right-1.5 shadow-sm border-2 border-[var(--bg-sidebar)]">
+                {unreadNotifCount > 99 ? '99+' : unreadNotifCount}
+              </span>
+            )}
+          </button>
+
+          {notifOpen && (
+            <div className="absolute right-0 top-full mt-2 w-80 sm:w-96 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] shadow-2xl overflow-hidden z-50">
+              <div className="px-4 py-2.5 border-b border-[var(--border-color)] bg-[var(--bg-sidebar)] flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-[var(--text-primary)] font-display">
+                    Notifications
+                  </span>
+                  {unreadNotifCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-full bg-rose-500/15 text-rose-400 text-[10px] font-bold">
+                      {unreadNotifCount} new
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {unreadNotifCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onMarkAllNotificationsRead?.()}
+                      title="Mark all as read"
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--accent)] hover:underline cursor-pointer"
+                    >
+                      <CheckCheck className="w-3.5 h-3.5" />
+                      Mark read
+                    </button>
+                  )}
+                  {notifications.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => onClearNotifications?.()}
+                      title="Clear all notifications"
+                      className="inline-flex items-center gap-1 text-[11px] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Filter Tabs */}
+              <div className="px-3 py-1.5 border-b border-[var(--border-color)] flex items-center gap-1 bg-[var(--bg-elevated)]/40 text-[11px] font-semibold">
+                <button
+                  type="button"
+                  onClick={() => setNotifFilter('all')}
+                  className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                    notifFilter === 'all'
+                      ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  All ({notifications.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setNotifFilter('unread')}
+                  className={`px-2.5 py-1 rounded-md transition cursor-pointer ${
+                    notifFilter === 'unread'
+                      ? 'bg-[var(--bg-surface)] text-[var(--accent)] shadow-xs'
+                      : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  Unread ({unreadNotifCount})
+                </button>
+              </div>
+
+              {/* Notification List */}
+              <div className="max-h-96 overflow-y-auto divide-y divide-[var(--border-color)]">
+                {visibleNotifs.map((n) => (
+                  <div
+                    key={n._id}
+                    onClick={() => {
+                      setNotifOpen(false);
+                      onOpenNotification?.(n);
+                    }}
+                    className={`group px-3.5 py-3 flex items-start gap-3 cursor-pointer transition ${
+                      n.read
+                        ? 'hover:bg-[var(--bg-hover)]/60 opacity-80'
+                        : 'bg-[var(--accent-soft)]/35 hover:bg-[var(--accent-soft)]/55'
+                    }`}
+                  >
+                    <div className="relative shrink-0 mt-0.5">
+                      <div
+                        className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white"
+                        style={{ backgroundColor: n.actor?.avatarColor || '#E5A93C' }}
+                      >
+                        {n.actor?.name?.charAt(0)?.toUpperCase() || '!'}
+                      </div>
+                      <span className="w-4 h-4 rounded-full bg-[var(--bg-surface)] border border-[var(--border-color)] flex items-center justify-center absolute -bottom-1 -right-1 shadow-xs">
+                        {getNotifIcon(n.type)}
+                      </span>
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start justify-between gap-2">
+                        <p className="text-xs text-[var(--text-primary)] leading-snug">
+                          <span className="font-semibold">{n.actor?.name || 'Collab'}</span>{' '}
+                          <span className="text-[var(--text-secondary)]">{n.title}</span>
+                        </p>
+                        {!n.read && (
+                          <span className="w-2 h-2 rounded-full bg-[var(--accent)] shrink-0 mt-1" />
+                        )}
+                      </div>
+                      {n.message && (
+                        <p className="text-[11px] text-[var(--accent)] font-medium truncate mt-0.5">
+                          {n.message}
+                        </p>
+                      )}
+                      <div className="flex items-center gap-2 mt-1 text-[10px] text-[var(--text-muted)]">
+                        <span>{formatRelTime(n.createdAt)}</span>
+                        {n.project?.name && (
+                          <>
+                            <span>•</span>
+                            <span className="truncate">{n.project.name}</span>
+                          </>
+                        )}
+                      </div>
+                    </div>
+
+                    <div
+                      className="flex flex-col items-end gap-1 opacity-0 group-hover:opacity-100 transition shrink-0"
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      {!n.read && (
+                        <button
+                          type="button"
+                          onClick={() => onMarkNotificationRead?.(n._id)}
+                          title="Mark as read"
+                          className="p-1 rounded text-[var(--text-muted)] hover:text-[var(--accent)] cursor-pointer"
+                        >
+                          <CheckCheck className="w-3 h-3" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => onDeleteNotification?.(n._id)}
+                        title="Dismiss"
+                        className="p-1 rounded text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+
+                {visibleNotifs.length === 0 && (
+                  <div className="py-12 px-4 text-center space-y-2">
+                    <Bell className="w-7 h-7 text-[var(--text-muted)] mx-auto opacity-45" />
+                    <p className="text-xs font-medium text-[var(--text-secondary)]">
+                      {notifFilter === 'unread' ? 'You are all caught up!' : 'No notifications yet.'}
+                    </p>
+                    <p className="text-[11px] text-[var(--text-muted)]">
+                      Task assignments, comments, invites, and messages appear here.
+                    </p>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
 
         {/* Dark / Light Theme Toggle */}
         <button

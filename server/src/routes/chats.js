@@ -1,7 +1,9 @@
 import express from 'express';
 import { ChatChannel } from '../models/ChatChannel.js';
 import { ChatMessage } from '../models/ChatMessage.js';
+import { Workspace } from '../models/Workspace.js';
 import { requireAuth } from '../middleware/auth.js';
+import { notifyMany } from '../utils/notify.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -192,6 +194,35 @@ router.post('/channels/:channelId/messages', async (req, res) => {
       participants: channel.participants,
       message: populated,
     });
+
+    if (channel.type === 'dm') {
+      await notifyMany({
+        io,
+        recipients: channel.participants || [],
+        actor: req.user._id,
+        workspace: channel.workspace,
+        type: 'chat_message',
+        title: 'sent you a direct message',
+        message: text.trim().slice(0, 140),
+        entityType: 'chat',
+        entityId: channel._id,
+      });
+    } else {
+      const ws = await Workspace.findById(channel.workspace);
+      const wsRecipients = (ws?.members || []).map((m) => m.user);
+      await notifyMany({
+        io,
+        recipients: wsRecipients,
+        actor: req.user._id,
+        workspace: channel.workspace,
+        type: 'chat_message',
+        title: `posted in #${channel.name}`,
+        message: text.trim().slice(0, 140),
+        entityType: 'chat',
+        entityId: channel._id,
+      });
+    }
+
     res.status(201).json({ message: populated });
   } catch (err) {
     res.status(500).json({ error: err.message });

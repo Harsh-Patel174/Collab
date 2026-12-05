@@ -9,6 +9,7 @@ import { ChatChannel } from '../models/ChatChannel.js';
 import { ChatMessage } from '../models/ChatMessage.js';
 import { User } from '../models/User.js';
 import { requireAuth } from '../middleware/auth.js';
+import { createNotification } from '../utils/notify.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -103,6 +104,20 @@ router.post('/:id/members', async (req, res) => {
       .populate('owner', 'name email avatarColor title')
       .populate('members.user', 'name email avatarColor title');
 
+    if (!exists) {
+      await createNotification({
+        io: req.app.get('io'),
+        recipient: userToAdd._id,
+        actor: req.user._id,
+        workspace: workspace._id,
+        type: 'workspace_invite',
+        title: `added you to ${workspace.name}`,
+        message: `Role: ${role || 'editor'}`,
+        entityType: 'workspace',
+        entityId: workspace._id,
+      });
+    }
+
     res.json({ workspace: populated });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -145,6 +160,18 @@ router.put('/:id/members/:userId', async (req, res) => {
     const populated = await Workspace.findById(workspace._id)
       .populate('owner', 'name email avatarColor title')
       .populate('members.user', 'name email avatarColor title');
+
+    await createNotification({
+      io: req.app.get('io'),
+      recipient: req.params.userId,
+      actor: req.user._id,
+      workspace: workspace._id,
+      type: 'role_updated',
+      title: `updated your role in ${workspace.name}`,
+      message: `New role: ${role}`,
+      entityType: 'workspace',
+      entityId: workspace._id,
+    });
 
     res.json({ workspace: populated });
   } catch (err) {

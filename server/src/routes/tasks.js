@@ -1,6 +1,8 @@
 import express from 'express';
 import { Task } from '../models/Task.js';
+import { Project } from '../models/Project.js';
 import { requireAuth } from '../middleware/auth.js';
+import { notifyMany } from '../utils/notify.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -76,9 +78,26 @@ router.post('/', async (req, res) => {
     });
 
     const populated = await populateTask(Task.findById(task._id));
+    const io = req.app.get('io');
+
+    if (populated.assignees?.length > 0) {
+      const proj = await Project.findById(project);
+      await notifyMany({
+        io,
+        recipients: populated.assignees.map((u) => u._id),
+        actor: req.user._id,
+        workspace: proj?.workspace || null,
+        project,
+        type: 'task_assigned',
+        title: 'assigned you to a task',
+        message: task.title,
+        entityType: 'task',
+        entityId: task._id,
+      });
+    }
 
     // Broadcast real-time update via Socket.IO if available
-    req.app.get('io')?.to(`project:${project}`).emit('task:created', populated);
+    io?.to(`project:${project}`).emit('task:created', populated);
 
     res.status(201).json({ task: populated });
   } catch (err) {
@@ -107,6 +126,9 @@ router.put('/:id', async (req, res) => {
       'order',
     ];
 
+    const prevStatus = task.status;
+    const prevAssigneeIds = (task.assignees || []).map((a) => a.toString());
+
     for (const key of updatable) {
       if (req.body[key] !== undefined) {
         task[key] = req.body[key];
@@ -115,8 +137,46 @@ router.put('/:id', async (req, res) => {
     await task.save();
 
     const populated = await populateTask(Task.findById(task._id));
+    const io = req.app.get('io');
 
-    req.app.get('io')?.to(`project:${task.project}`).emit('task:updated', populated);
+    const addedAssignees = (task.assignees || [])
+      .map((a) => a.toString())
+      .filter((id) => !prevAssigneeIds.includes(id));
+    const statusChanged = Boolean(req.body.status && req.body.status !== prevStatus);
+
+    if (addedAssignees.length > 0 || statusChanged) {
+      const proj = await Project.findById(task.project);
+      if (addedAssignees.length > 0) {
+        await notifyMany({
+          io,
+          recipients: addedAssignees,
+          actor: req.user._id,
+          workspace: proj?.workspace || null,
+          project: task.project,
+          type: 'task_assigned',
+          title: 'assigned you to a task',
+          message: task.title,
+          entityType: 'task',
+          entityId: task._id,
+        });
+      }
+      if (statusChanged && (task.assignees || []).length > 0) {
+        await notifyMany({
+          io,
+          recipients: task.assignees,
+          actor: req.user._id,
+          workspace: proj?.workspace || null,
+          project: task.project,
+          type: 'task_status',
+          title: `moved "${task.title}" to ${req.body.status}`,
+          message: task.title,
+          entityType: 'task',
+          entityId: task._id,
+        });
+      }
+    }
+
+    io?.to(`project:${task.project}`).emit('task:updated', populated);
     res.json({ task: populated });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -146,7 +206,28 @@ router.post('/:id/comments', async (req, res) => {
     await task.save();
 
     const populated = await populateTask(Task.findById(task._id));
-    req.app.get('io')?.to(`project:${task.project}`).emit('task:updated', populated);
+    const io = req.app.get('io');
+    const recipients = [
+      ...(task.assignees || []),
+      ...(task.createdBy ? [task.createdBy] : []),
+    ];
+    if (recipients.length > 0) {
+      const proj = await Project.findById(task.project);
+      await notifyMany({
+        io,
+        recipients,
+        actor: req.user._id,
+        workspace: proj?.workspace || null,
+        project: task.project,
+        type: 'task_comment',
+        title: `commented on "${task.title}"`,
+        message: text.trim().slice(0, 140),
+        entityType: 'task',
+        entityId: task._id,
+      });
+    }
+
+    io?.to(`project:${task.project}`).emit('task:updated', populated);
     res.status(201).json({ task: populated });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -162,7 +243,28 @@ router.delete('/:id/comments/:commentId', async (req, res) => {
     await task.save();
 
     const populated = await populateTask(Task.findById(task._id));
-    req.app.get('io')?.to(`project:${task.project}`).emit('task:updated', populated);
+    const io = req.app.get('io');
+    const recipients = [
+      ...(task.assignees || []),
+      ...(task.createdBy ? [task.createdBy] : []),
+    ];
+    if (recipients.length > 0) {
+      const proj = await Project.findById(task.project);
+      await notifyMany({
+        io,
+        recipients,
+        actor: req.user._id,
+        workspace: proj?.workspace || null,
+        project: task.project,
+        type: 'task_comment',
+        title: `commented on "${task.title}"`,
+        message: text.trim().slice(0, 140),
+        entityType: 'task',
+        entityId: task._id,
+      });
+    }
+
+    io?.to(`project:${task.project}`).emit('task:updated', populated);
     res.json({ task: populated });
   } catch (err) {
     res.status(500).json({ error: err.message });

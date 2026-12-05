@@ -96,4 +96,11 @@ export const api = {
   reactChatMessage: (id, emoji) =>
     request(`/chats/messages/${id}/react`, { method: 'POST', body: JSON.stringify({ emoji }) }),
   deleteChatMessage: (id) => request(`/chats/messages/${id}`, { method: 'DELETE' }),
+
+  // Notifications
+  getNotifications: () => request('/notifications'),
+  markNotificationRead: (id) => request(`/notifications/${id}/read`, { method: 'PUT' }),
+  markAllNotificationsRead: () => request('/notifications/read-all', { method: 'PUT' }),
+  deleteNotification: (id) => request(`/notifications/${id}`, { method: 'DELETE' }),
+  clearNotifications: () => request('/notifications', { method: 'DELETE' }),
 };

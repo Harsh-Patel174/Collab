@@ -15,6 +15,7 @@ import canvasRoutes from './routes/canvases.js';
 import docRoutes from './routes/docs.js';
 import docsBoardRoutes from './routes/docsBoards.js';
 import chatRoutes from './routes/chats.js';
+import notificationRoutes from './routes/notifications.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -55,6 +56,7 @@ app.use('/api/canvases', canvasRoutes);
 app.use('/api/docs', docRoutes);
 app.use('/api/docs-boards', docsBoardRoutes);
 app.use('/api/chats', chatRoutes);
+app.use('/api/notifications', notificationRoutes);
 
 // Serve built React frontend in production / single-service deployments
 const clientDistPath = path.resolve(__dirname, '../../client/dist');
@@ -91,6 +93,16 @@ io.on('connection', (socket) => {
   socket.on('workspace:leave', (workspaceId) => {
     if (!workspaceId) return;
     socket.leave(`workspace:${workspaceId}`);
+  });
+
+  socket.on('user:join', (userId) => {
+    if (!userId) return;
+    socket.join(`user:${userId}`);
+  });
+
+  socket.on('user:leave', (userId) => {
+    if (!userId) return;
+    socket.leave(`user:${userId}`);
   });
 
   socket.on('board:join', ({ boardId, user }) => {
