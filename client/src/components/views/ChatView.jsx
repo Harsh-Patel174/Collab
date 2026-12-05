@@ -12,6 +12,7 @@ import {
   PenTool,
   X,
   Check,
+  CheckCheck,
   Paperclip,
 } from 'lucide-react';
 import { api } from '../../lib/api';
@@ -106,6 +107,9 @@ export default function ChatView({
     const onMessage = (msg) => {
       if (msg.channel !== activeChannelId) return;
       setMessages((prev) => (prev.some((m) => m._id === msg._id) ? prev : [...prev, msg]));
+      if (String(msg.sender?._id || msg.sender) !== String(currentUserId)) {
+        api.markChatChannelRead(activeChannelId).catch(() => {});
+      }
     };
 
     const onUpdated = (msg) => {
@@ -115,6 +119,19 @@ export default function ChatView({
 
     const onDeleted = ({ messageId }) => {
       setMessages((prev) => prev.filter((m) => m._id !== messageId));
+    };
+
+    const onMessagesRead = ({ channelId, user: reader }) => {
+      if (channelId !== activeChannelId || !reader?._id) return;
+      setMessages((prev) =>
+        prev.map((m) => {
+          const senderId = String(m.sender?._id || m.sender);
+          if (senderId === String(reader._id)) return m;
+          const existing = m.readBy || [];
+          if (existing.some((u) => String(u._id || u) === String(reader._id))) return m;
+          return { ...m, readBy: [...existing, reader] };
+        })
+      );
     };
 
     const onTyping = ({ socketId, user: remoteUser, isTyping }) => {
@@ -129,6 +146,7 @@ export default function ChatView({
     socket.on('chat:message', onMessage);
     socket.on('chat:message_updated', onUpdated);
     socket.on('chat:message_deleted', onDeleted);
+    socket.on('chat:messages_read', onMessagesRead);
     socket.on('chat:typing', onTyping);
 
     return () => {
@@ -136,10 +154,11 @@ export default function ChatView({
       socket.off('chat:message', onMessage);
       socket.off('chat:message_updated', onUpdated);
       socket.off('chat:message_deleted', onDeleted);
+      socket.off('chat:messages_read', onMessagesRead);
       socket.off('chat:typing', onTyping);
       setTypingUsers({});
     };
-  }, [activeChannelId]);
+  }, [activeChannelId, currentUserId]);
 
   const emitTyping = (isTyping) => {
     if (!activeChannelId || !user) return;
@@ -442,6 +461,10 @@ export default function ChatView({
               visibleMessages.map((msg) => {
                 const isOwn = String(msg.sender?._id || msg.sender) === String(currentUserId);
                 const isEditing = editingMsgId === msg._id;
+                const readers = (msg.readBy || []).filter(
+                  (u) => String(u._id || u) !== String(currentUserId)
+                );
+                const isViewed = readers.length > 0;
 
                 return (
                   <div
@@ -475,6 +498,22 @@ export default function ChatView({
                           <span className="text-[10px] text-[var(--text-muted)]">
                             {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
                           </span>
+                          {isOwn && (
+                            <span
+                              title={
+                                isViewed
+                                  ? `Viewed by ${readers.map((r) => r.name || 'Teammate').join(', ')}`
+                                  : 'Sent'
+                              }
+                              className="inline-flex items-center"
+                            >
+                              {isViewed ? (
+                                <CheckCheck className="w-3.5 h-3.5 text-sky-400" />
+                              ) : (
+                                <Check className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+                              )}
+                            </span>
+                          )}
                           {msg.edited && (
                             <span className="text-[10px] text-[var(--text-muted)] italic">(edited)</span>
                           )}

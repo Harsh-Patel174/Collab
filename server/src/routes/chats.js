@@ -11,6 +11,7 @@ router.use(requireAuth);
 const populateMessage = (query) =>
   query
     .populate('sender', 'name email avatarColor title')
+    .populate('readBy', 'name avatarColor')
     .populate('linkedTaskId', 'title status priority')
     .populate('linkedCanvasId', 'title');
 
@@ -154,13 +155,64 @@ router.delete('/channels/:id', async (req, res) => {
   }
 });
 
-// Get messages for a channel
+// Get messages for a channel (and mark incoming messages as viewed)
 router.get('/channels/:channelId/messages', async (req, res) => {
   try {
+    const channelId = req.params.channelId;
+    const readUpdate = await ChatMessage.updateMany(
+      {
+        channel: channelId,
+        sender: { $ne: req.user._id },
+        readBy: { $ne: req.user._id },
+      },
+      { $addToSet: { readBy: req.user._id } }
+    );
+
+    if (readUpdate.modifiedCount > 0) {
+      req.app.get('io')?.to(`channel:${channelId}`).emit('chat:messages_read', {
+        channelId,
+        user: {
+          _id: req.user._id,
+          name: req.user.name,
+          avatarColor: req.user.avatarColor,
+        },
+      });
+    }
+
     const messages = await populateMessage(
-      ChatMessage.find({ channel: req.params.channelId }).sort({ createdAt: 1 }).limit(200)
+      ChatMessage.find({ channel: channelId }).sort({ createdAt: 1 }).limit(200)
     );
     res.json({ messages });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Mark all messages in a channel as viewed by current user
+router.post('/channels/:channelId/read', async (req, res) => {
+  try {
+    const channelId = req.params.channelId;
+    const readUpdate = await ChatMessage.updateMany(
+      {
+        channel: channelId,
+        sender: { $ne: req.user._id },
+        readBy: { $ne: req.user._id },
+      },
+      { $addToSet: { readBy: req.user._id } }
+    );
+
+    if (readUpdate.modifiedCount > 0) {
+      req.app.get('io')?.to(`channel:${channelId}`).emit('chat:messages_read', {
+        channelId,
+        user: {
+          _id: req.user._id,
+          name: req.user.name,
+          avatarColor: req.user.avatarColor,
+        },
+      });
+    }
+
+    res.json({ updated: readUpdate.modifiedCount || 0 });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
