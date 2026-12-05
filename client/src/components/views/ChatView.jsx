@@ -440,154 +440,178 @@ export default function ChatView({
               </div>
             ) : (
               visibleMessages.map((msg) => {
-                const isOwn = (msg.sender?._id || msg.sender) === currentUserId;
+                const isOwn = String(msg.sender?._id || msg.sender) === String(currentUserId);
                 const isEditing = editingMsgId === msg._id;
 
                 return (
                   <div
                     key={msg._id}
-                    className="group flex items-start gap-3 p-2.5 -mx-2.5 rounded-xl hover:bg-[var(--bg-surface)] transition relative"
+                    className={`flex ${isOwn ? 'justify-end' : 'justify-start'}`}
                   >
                     <div
-                      className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 mt-0.5"
-                      style={{ backgroundColor: msg.sender?.avatarColor || '#D99B26' }}
+                      className={`group flex items-end gap-2.5 max-w-[82%] sm:max-w-[72%] ${
+                        isOwn ? 'flex-row-reverse' : 'flex-row'
+                      }`}
                     >
-                      {msg.sender?.name?.charAt(0)?.toUpperCase() || 'U'}
-                    </div>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-baseline gap-2 mb-0.5">
-                        <span className="text-xs font-bold text-[var(--text-primary)]">
-                          {msg.sender?.name || 'Teammate'}
-                        </span>
-                        {msg.sender?.title && (
-                          <span className="text-[10px] text-[var(--text-muted)]">{msg.sender.title}</span>
-                        )}
-                        <span className="text-[10px] text-[var(--text-muted)]">
-                          {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                        </span>
-                        {msg.edited && (
-                          <span className="text-[10px] text-[var(--text-muted)] italic">(edited)</span>
-                        )}
+                      <div
+                        className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0"
+                        style={{ backgroundColor: msg.sender?.avatarColor || '#D99B26' }}
+                      >
+                        {msg.sender?.name?.charAt(0)?.toUpperCase() || 'U'}
                       </div>
 
-                      {isEditing ? (
-                        <div className="mt-1 flex items-center gap-2">
-                          <input
-                            autoFocus
-                            value={editingText}
-                            onChange={(e) => setEditingText(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') handleEditMessage(msg._id);
-                              if (e.key === 'Escape') setEditingMsgId(null);
-                            }}
-                            className="flex-1 px-3 py-1.5 rounded-lg bg-[var(--bg-input)] border border-[var(--accent)] text-xs text-[var(--text-primary)] focus:outline-none"
-                          />
-                          <button
-                            onClick={() => handleEditMessage(msg._id)}
-                            className="p-1.5 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] cursor-pointer"
-                          >
-                            <Check className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            onClick={() => setEditingMsgId(null)}
-                            className="p-1.5 rounded-lg bg-[var(--bg-elevated)] text-[var(--text-secondary)] cursor-pointer"
-                          >
-                            <X className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      ) : (
-                        <p className="text-sm text-[var(--text-primary)] whitespace-pre-wrap break-words leading-relaxed">
-                          {msg.text}
-                        </p>
-                      )}
-
-                      {/* Linked Task or Canvas Chips */}
-                      {(msg.linkedTaskId || msg.linkedCanvasId) && (
-                        <div className="flex flex-wrap gap-2 mt-2">
-                          {msg.linkedTaskId && (
-                            <button
-                              onClick={() => {
-                                const found = tasks.find((t) => t._id === (msg.linkedTaskId._id || msg.linkedTaskId));
-                                if (found) onOpenTask(found);
-                              }}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] text-xs font-medium cursor-pointer"
-                            >
-                              <Kanban className="w-3.5 h-3.5" />
-                              Task: {msg.linkedTaskId.title || 'View Task'}
-                            </button>
+                      <div className={`flex flex-col min-w-0 ${isOwn ? 'items-end' : 'items-start'}`}>
+                        <div
+                          className={`flex items-baseline gap-2 mb-1 px-1 ${
+                            isOwn ? 'flex-row-reverse' : 'flex-row'
+                          }`}
+                        >
+                          <span className="text-xs font-bold text-[var(--text-primary)]">
+                            {isOwn ? 'You' : msg.sender?.name || 'Teammate'}
+                          </span>
+                          {!isOwn && msg.sender?.title && (
+                            <span className="text-[10px] text-[var(--text-muted)]">{msg.sender.title}</span>
                           )}
-                          {msg.linkedCanvasId && (
-                            <button
-                              onClick={() => onJumpToCanvas(msg.linkedCanvasId._id || msg.linkedCanvasId)}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-color)] text-[var(--link-blue)] text-xs font-medium cursor-pointer"
-                            >
-                              <PenTool className="w-3.5 h-3.5" />
-                              Board: {msg.linkedCanvasId.title || 'Open Board'}
-                            </button>
+                          <span className="text-[10px] text-[var(--text-muted)]">
+                            {new Date(msg.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
+                          </span>
+                          {msg.edited && (
+                            <span className="text-[10px] text-[var(--text-muted)] italic">(edited)</span>
                           )}
                         </div>
-                      )}
 
-                      {/* Reactions */}
-                      {msg.reactions?.length > 0 && (
-                        <div className="flex flex-wrap gap-1.5 mt-2">
-                          {msg.reactions.map((r) => {
-                            const reacted = r.users?.some((u) => (u._id || u) === currentUserId);
-                            return (
-                              <button
-                                key={r.emoji}
-                                onClick={() => handleReact(msg._id, r.emoji)}
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition cursor-pointer ${
-                                  reacted
-                                    ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text-primary)] font-semibold'
-                                    : 'bg-[var(--bg-elevated)] border-[var(--border-color)] text-[var(--text-secondary)]'
-                                }`}
-                              >
-                                <span>{r.emoji}</span>
-                                <span>{r.users?.length || 0}</span>
-                              </button>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Hover Actions */}
-                    {!isEditing && (
-                      <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 bg-[var(--bg-elevated)] border border-[var(--border-color)] rounded-lg p-0.5 shadow-md transition">
-                        {QUICK_EMOJIS.slice(0, 3).map((em) => (
-                          <button
-                            key={em}
-                            onClick={() => handleReact(msg._id, em)}
-                            className="px-1.5 py-1 rounded hover:bg-[var(--bg-hover)] text-xs cursor-pointer"
+                        <div
+                          className={`flex items-center gap-1.5 ${
+                            isOwn ? 'flex-row-reverse' : 'flex-row'
+                          }`}
+                        >
+                          <div
+                            className={`px-3.5 py-2.5 rounded-2xl border shadow-xs ${
+                              isOwn
+                                ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] rounded-br-sm'
+                                : 'bg-[var(--bg-surface)] border-[var(--border-color)] rounded-bl-sm'
+                            }`}
                           >
-                            {em}
-                          </button>
-                        ))}
-                        {isOwn && (
-                          <>
-                            <button
-                              onClick={() => {
-                                setEditingMsgId(msg._id);
-                                setEditingText(msg.text);
-                              }}
-                              title="Edit"
-                              className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
-                            >
-                              <Edit3 className="w-3 h-3" />
-                            </button>
-                            <button
-                              onClick={() => handleDeleteMessage(msg._id)}
-                              title="Delete"
-                              className="p-1.5 rounded text-[var(--text-muted)] hover:text-rose-400 hover:bg-[var(--bg-hover)] cursor-pointer"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          </>
+                            {isEditing ? (
+                              <div className="flex items-center gap-2 min-w-[200px]">
+                                <input
+                                  autoFocus
+                                  value={editingText}
+                                  onChange={(e) => setEditingText(e.target.value)}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') handleEditMessage(msg._id);
+                                    if (e.key === 'Escape') setEditingMsgId(null);
+                                  }}
+                                  className="flex-1 px-2.5 py-1 rounded-lg bg-[var(--bg-input)] border border-[var(--accent)] text-xs text-[var(--text-primary)] focus:outline-none"
+                                />
+                                <button
+                                  onClick={() => handleEditMessage(msg._id)}
+                                  className="p-1 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] cursor-pointer"
+                                >
+                                  <Check className="w-3.5 h-3.5" />
+                                </button>
+                                <button
+                                  onClick={() => setEditingMsgId(null)}
+                                  className="p-1 rounded-lg bg-[var(--bg-elevated)] text-[var(--text-secondary)] cursor-pointer"
+                                >
+                                  <X className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            ) : (
+                              <p className="text-sm text-[var(--text-primary)] whitespace-pre-wrap break-words leading-relaxed">
+                                {msg.text}
+                              </p>
+                            )}
+
+                            {/* Linked Task or Canvas Chips */}
+                            {(msg.linkedTaskId || msg.linkedCanvasId) && (
+                              <div className={`flex flex-wrap gap-2 mt-2 ${isOwn ? 'justify-end' : 'justify-start'}`}>
+                                {msg.linkedTaskId && (
+                                  <button
+                                    onClick={() => {
+                                      const found = tasks.find((t) => t._id === (msg.linkedTaskId._id || msg.linkedTaskId));
+                                      if (found) onOpenTask(found);
+                                    }}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--accent-border)] text-[var(--accent)] text-xs font-medium cursor-pointer"
+                                  >
+                                    <Kanban className="w-3.5 h-3.5" />
+                                    Task: {msg.linkedTaskId.title || 'View Task'}
+                                  </button>
+                                )}
+                                {msg.linkedCanvasId && (
+                                  <button
+                                    onClick={() => onJumpToCanvas(msg.linkedCanvasId._id || msg.linkedCanvasId)}
+                                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-color)] text-[var(--link-blue)] text-xs font-medium cursor-pointer"
+                                  >
+                                    <PenTool className="w-3.5 h-3.5" />
+                                    Board: {msg.linkedCanvasId.title || 'Open Board'}
+                                  </button>
+                                )}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Hover Actions */}
+                          {!isEditing && (
+                            <div className="opacity-0 group-hover:opacity-100 flex items-center gap-0.5 bg-[var(--bg-elevated)] border border-[var(--border-color)] rounded-lg p-0.5 shadow-md transition shrink-0">
+                              {QUICK_EMOJIS.slice(0, 3).map((em) => (
+                                <button
+                                  key={em}
+                                  onClick={() => handleReact(msg._id, em)}
+                                  className="px-1.5 py-1 rounded hover:bg-[var(--bg-hover)] text-xs cursor-pointer"
+                                >
+                                  {em}
+                                </button>
+                              ))}
+                              {isOwn && (
+                                <>
+                                  <button
+                                    onClick={() => {
+                                      setEditingMsgId(msg._id);
+                                      setEditingText(msg.text);
+                                    }}
+                                    title="Edit"
+                                    className="p-1.5 rounded text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                                  >
+                                    <Edit3 className="w-3 h-3" />
+                                  </button>
+                                  <button
+                                    onClick={() => handleDeleteMessage(msg._id)}
+                                    title="Delete"
+                                    className="p-1.5 rounded text-[var(--text-muted)] hover:text-rose-400 hover:bg-[var(--bg-hover)] cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                </>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Reactions */}
+                        {msg.reactions?.length > 0 && (
+                          <div className={`flex flex-wrap gap-1.5 mt-1.5 ${isOwn ? 'justify-end' : 'justify-start'}`}>
+                            {msg.reactions.map((r) => {
+                              const reacted = r.users?.some((u) => String(u._id || u) === String(currentUserId));
+                              return (
+                                <button
+                                  key={r.emoji}
+                                  onClick={() => handleReact(msg._id, r.emoji)}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs border transition cursor-pointer ${
+                                    reacted
+                                      ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text-primary)] font-semibold'
+                                      : 'bg-[var(--bg-elevated)] border-[var(--border-color)] text-[var(--text-secondary)]'
+                                  }`}
+                                >
+                                  <span>{r.emoji}</span>
+                                  <span>{r.users?.length || 0}</span>
+                                </button>
+                              );
+                            })}
+                          </div>
                         )}
                       </div>
-                    )}
+                    </div>
                   </div>
                 );
               })
