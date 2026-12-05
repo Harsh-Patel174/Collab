@@ -1,4 +1,5 @@
-const API_BASE = '/api';
+const RAW_BASE = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const API_BASE = RAW_BASE ? `${RAW_BASE}/api` : '/api';
 
 function getToken() {
   return localStorage.getItem('collabe_token');

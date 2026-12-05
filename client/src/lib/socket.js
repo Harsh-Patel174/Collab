@@ -4,7 +4,8 @@ let socket = null;
 
 export function getSocket() {
   if (!socket) {
-    socket = io('/', {
+    const socketUrl = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '') || '/';
+    socket = io(socketUrl, {
       transports: ['websocket', 'polling'],
       autoConnect: true,
     });

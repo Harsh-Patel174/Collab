@@ -26,3 +26,14 @@
    ```
 
 4. Open `http://localhost:5173` and register an account or sign in.
+
+## Deploying to Railway
+
+This repository builds the React client and serves it from the Express + Socket.IO server as a single service:
+
+1. Connect the GitHub repository in Railway (keep the repository root directory).
+2. Add Environment Variables:
+   - `MONGODB_URI` — MongoDB Atlas connection string
+   - `JWT_SECRET` — strong random secret string
+   - `CLIENT_URL` — optional deployed URL (e.g., `https://your-app.up.railway.app`)
+3. In **MongoDB Atlas → Network Access**, allow Railway outbound connections (`0.0.0.0/0`).

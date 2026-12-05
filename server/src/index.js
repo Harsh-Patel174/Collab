@@ -1,6 +1,9 @@
 import 'dotenv/config';
 import express from 'express';
 import http from 'http';
+import path from 'path';
+import fs from 'fs';
+import { fileURLToPath } from 'url';
 import cors from 'cors';
 import { Server } from 'socket.io';
 import { connectDB } from './config/db.js';
@@ -14,12 +17,18 @@ import docsBoardRoutes from './routes/docsBoards.js';
 import activityRoutes from './routes/activity.js';
 import chatRoutes from './routes/chats.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const server = http.createServer(app);
 
+const allowedOrigins = process.env.CLIENT_URL
+  ? process.env.CLIENT_URL.split(',').map((s) => s.trim()).filter(Boolean)
+  : null;
+const corsOrigin = allowedOrigins && allowedOrigins.length > 0 ? allowedOrigins : true;
+
 const io = new Server(server, {
   cors: {
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: corsOrigin,
     methods: ['GET', 'POST', 'PUT', 'DELETE'],
     credentials: true,
   },
@@ -29,7 +38,7 @@ app.set('io', io);
 
 app.use(
   cors({
-    origin: process.env.CLIENT_URL || 'http://localhost:5173',
+    origin: corsOrigin,
     credentials: true,
   })
 );
@@ -48,6 +57,19 @@ app.use('/api/docs', docRoutes);
 app.use('/api/docs-boards', docsBoardRoutes);
 app.use('/api/activity', activityRoutes);
 app.use('/api/chats', chatRoutes);
+
+// Serve built React frontend in production / single-service deployments
+const clientDistPath = path.resolve(__dirname, '../../client/dist');
+const clientIndexHtml = path.join(clientDistPath, 'index.html');
+if (fs.existsSync(clientIndexHtml)) {
+  app.use(express.static(clientDistPath));
+  app.get('*', (req, res, next) => {
+    if (req.path.startsWith('/api') || req.path.startsWith('/socket.io')) {
+      return next();
+    }
+    return res.sendFile(clientIndexHtml);
+  });
+}
 
 // Track active collaborators per board
 const boardPresence = new Map();
