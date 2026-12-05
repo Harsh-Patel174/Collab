@@ -5,7 +5,6 @@ import { CanvasBoard } from '../models/CanvasBoard.js';
 import { Doc } from '../models/Doc.js';
 import { DocsBoard } from '../models/DocsBoard.js';
 import { requireAuth } from '../middleware/auth.js';
-import { logActivity } from '../utils/activity.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -69,16 +68,6 @@ router.post('/', async (req, res) => {
       elements: [],
     });
 
-    await logActivity({
-      workspace,
-      project: project._id,
-      actor: req.user._id,
-      actorName: req.user.name,
-      action: 'created space',
-      entityType: 'project',
-      entityTitle: project.name,
-    });
-
     res.status(201).json({ project });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -128,16 +117,6 @@ router.post('/:id/duplicate', async (req, res) => {
       createdBy: req.user._id,
       updatedBy: req.user._id,
       elements: [],
-    });
-
-    await logActivity({
-      workspace: source.workspace,
-      project: clone._id,
-      actor: req.user._id,
-      actorName: req.user.name,
-      action: 'duplicated space',
-      entityType: 'project',
-      entityTitle: clone.name,
     });
 
     res.status(201).json({ project: clone });

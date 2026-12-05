@@ -1,8 +1,6 @@
 import express from 'express';
 import { Task } from '../models/Task.js';
-import { Project } from '../models/Project.js';
 import { requireAuth } from '../middleware/auth.js';
-import { logActivity } from '../utils/activity.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -78,21 +76,6 @@ router.post('/', async (req, res) => {
     });
 
     const populated = await populateTask(Task.findById(task._id));
-    const proj = await Project.findById(project);
-    const assignedNames = (populated.assignees || []).map((u) => u.name).filter(Boolean);
-
-    await logActivity({
-      workspace: proj?.workspace,
-      project,
-      actor: req.user._id,
-      actorName: req.user.name,
-      action:
-        assignedNames.length > 0
-          ? `created task (assigned to ${assignedNames.join(', ')})`
-          : 'created task',
-      entityType: 'task',
-      entityTitle: task.title,
-    });
 
     // Broadcast real-time update via Socket.IO if available
     req.app.get('io')?.to(`project:${project}`).emit('task:created', populated);
@@ -124,8 +107,6 @@ router.put('/:id', async (req, res) => {
       'order',
     ];
 
-    const previousStatus = task.status;
-    const previousAssignees = (task.assignees || []).map((a) => a.toString()).sort().join(',');
     for (const key of updatable) {
       if (req.body[key] !== undefined) {
         task[key] = req.body[key];
@@ -134,39 +115,6 @@ router.put('/:id', async (req, res) => {
     await task.save();
 
     const populated = await populateTask(Task.findById(task._id));
-    const nextAssignees = (task.assignees || []).map((a) => a.toString()).sort().join(',');
-    const statusChanged = Boolean(req.body.status && req.body.status !== previousStatus);
-    const assigneesChanged = req.body.assignees !== undefined && nextAssignees !== previousAssignees;
-
-    if (statusChanged || assigneesChanged) {
-      const proj = await Project.findById(task.project);
-      if (statusChanged) {
-        await logActivity({
-          workspace: proj?.workspace,
-          project: task.project,
-          actor: req.user._id,
-          actorName: req.user.name,
-          action: `moved task to ${req.body.status}`,
-          entityType: 'task',
-          entityTitle: task.title,
-        });
-      }
-      if (assigneesChanged) {
-        const assigneeNames = (populated.assignees || []).map((u) => u.name).filter(Boolean);
-        await logActivity({
-          workspace: proj?.workspace,
-          project: task.project,
-          actor: req.user._id,
-          actorName: req.user.name,
-          action:
-            assigneeNames.length > 0
-              ? `assigned task to ${assigneeNames.join(', ')}`
-              : 'unassigned task',
-          entityType: 'task',
-          entityTitle: task.title,
-        });
-      }
-    }
 
     req.app.get('io')?.to(`project:${task.project}`).emit('task:updated', populated);
     res.json({ task: populated });
@@ -179,17 +127,6 @@ router.delete('/:id', async (req, res) => {
   try {
     const task = await Task.findByIdAndDelete(req.params.id);
     if (!task) return res.status(404).json({ error: 'Task not found' });
-
-    const proj = await Project.findById(task.project);
-    await logActivity({
-      workspace: proj?.workspace,
-      project: task.project,
-      actor: req.user._id,
-      actorName: req.user.name,
-      action: 'deleted task',
-      entityType: 'task',
-      entityTitle: task.title,
-    });
 
     req.app.get('io')?.to(`project:${task.project}`).emit('task:deleted', { taskId: task._id });
     res.json({ success: true });

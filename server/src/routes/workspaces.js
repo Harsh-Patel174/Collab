@@ -9,7 +9,6 @@ import { ChatChannel } from '../models/ChatChannel.js';
 import { ChatMessage } from '../models/ChatMessage.js';
 import { User } from '../models/User.js';
 import { requireAuth } from '../middleware/auth.js';
-import { logActivity } from '../utils/activity.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -54,15 +53,6 @@ router.post('/', async (req, res) => {
     const populated = await Workspace.findById(workspace._id)
       .populate('owner', 'name email avatarColor title')
       .populate('members.user', 'name email avatarColor title');
-
-    await logActivity({
-      workspace: workspace._id,
-      actor: req.user._id,
-      actorName: req.user.name,
-      action: 'created workspace',
-      entityType: 'workspace',
-      entityTitle: workspace.name,
-    });
 
     res.status(201).json({ workspace: populated });
   } catch (err) {
@@ -113,15 +103,6 @@ router.post('/:id/members', async (req, res) => {
       .populate('owner', 'name email avatarColor title')
       .populate('members.user', 'name email avatarColor title');
 
-    await logActivity({
-      workspace: workspace._id,
-      actor: req.user._id,
-      actorName: req.user.name,
-      action: `added ${userToAdd.name} to workspace`,
-      entityType: 'workspace',
-      entityTitle: workspace.name,
-    });
-
     res.json({ workspace: populated });
   } catch (err) {
     res.status(500).json({ error: err.message });
@@ -164,19 +145,6 @@ router.put('/:id/members/:userId', async (req, res) => {
     const populated = await Workspace.findById(workspace._id)
       .populate('owner', 'name email avatarColor title')
       .populate('members.user', 'name email avatarColor title');
-
-    const updatedUser = populated.members.find(
-      (m) => m.user?._id?.toString() === req.params.userId
-    )?.user;
-
-    await logActivity({
-      workspace: workspace._id,
-      actor: req.user._id,
-      actorName: req.user.name,
-      action: `changed ${updatedUser?.name || 'member'}'s role to ${role}`,
-      entityType: 'workspace',
-      entityTitle: workspace.name,
-    });
 
     res.json({ workspace: populated });
   } catch (err) {

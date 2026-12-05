@@ -82,14 +82,6 @@ export const api = {
   updateDocsBoard: (id, body) => request(`/docs-boards/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteDocsBoard: (id) => request(`/docs-boards/${id}`, { method: 'DELETE' }),
 
-  // Activity
-  getActivity: (workspaceId, projectId) => {
-    const params = new URLSearchParams();
-    if (workspaceId) params.set('workspaceId', workspaceId);
-    if (projectId) params.set('projectId', projectId);
-    return request(`/activity?${params.toString()}`);
-  },
-
   // Chats
   getChatChannels: (workspaceId) => request(`/chats/channels?workspaceId=${workspaceId}`),
   searchChats: (workspaceId, q) =>

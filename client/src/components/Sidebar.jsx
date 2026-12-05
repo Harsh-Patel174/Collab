@@ -115,7 +115,7 @@ export default function Sidebar({
     { id: 'canvas', label: 'Design Canvas', icon: PenTool },
     { id: 'docs', label: 'Team Docs', icon: FileText },
     { id: 'chat', label: 'Team Chats', icon: MessageSquare },
-    { id: 'team', label: 'Team & Activity', icon: Users },
+    { id: 'team', label: 'Team', icon: Users },
   ];
 
   return (

@@ -1,8 +1,6 @@
 import express from 'express';
 import { CanvasBoard } from '../models/CanvasBoard.js';
-import { Project } from '../models/Project.js';
 import { requireAuth } from '../middleware/auth.js';
-import { logActivity } from '../utils/activity.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -43,17 +41,6 @@ router.post('/', async (req, res) => {
       elements: elements || [],
       createdBy: req.user._id,
       updatedBy: req.user._id,
-    });
-
-    const proj = await Project.findById(project);
-    await logActivity({
-      workspace: proj?.workspace,
-      project,
-      actor: req.user._id,
-      actorName: req.user.name,
-      action: 'created design board',
-      entityType: 'canvas',
-      entityTitle: board.title,
     });
 
     res.status(201).json({ board });

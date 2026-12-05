@@ -14,7 +14,6 @@ import taskRoutes from './routes/tasks.js';
 import canvasRoutes from './routes/canvases.js';
 import docRoutes from './routes/docs.js';
 import docsBoardRoutes from './routes/docsBoards.js';
-import activityRoutes from './routes/activity.js';
 import chatRoutes from './routes/chats.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -55,7 +54,6 @@ app.use('/api/tasks', taskRoutes);
 app.use('/api/canvases', canvasRoutes);
 app.use('/api/docs', docRoutes);
 app.use('/api/docs-boards', docsBoardRoutes);
-app.use('/api/activity', activityRoutes);
 app.use('/api/chats', chatRoutes);
 
 // Serve built React frontend in production / single-service deployments

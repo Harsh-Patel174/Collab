@@ -29,7 +29,6 @@ function CollabeApp() {
   const [canvases, setCanvases] = useState([]);
   const [docs, setDocs] = useState([]);
   const [docsBoards, setDocsBoards] = useState([]);
-  const [activities, setActivities] = useState([]);
 
   const [activeView, setActiveView] = useState('board');
   const [activeCanvasId, setActiveCanvasId] = useState(null);
@@ -67,19 +66,15 @@ function CollabeApp() {
     }
   }, [user, loadWorkspaces]);
 
-  // Load Projects & Activity when activeWorkspace changes
+  // Load Projects when activeWorkspace changes
   const loadProjects = useCallback(async (wsId) => {
     if (!wsId) {
       setProjects([]);
       setActiveProject(null);
       return;
     }
-    const [projRes, actRes] = await Promise.all([
-      api.getProjects(wsId, true),
-      api.getActivity(wsId),
-    ]);
+    const projRes = await api.getProjects(wsId, true);
     setProjects(projRes.projects);
-    setActivities(actRes.logs);
     setActiveProject((prev) => projRes.projects.find((p) => p._id === prev?._id) || projRes.projects[0] || null);
   }, []);
 
@@ -291,9 +286,6 @@ function CollabeApp() {
     const res = await api.createTask({ ...payload, project: activeProject._id });
     setTasks((prev) => (prev.some((t) => t._id === res.task._id) ? prev : [res.task, ...prev]));
     setTaskModal({ open: false, status: 'todo', dueDate: '' });
-    if (activeWorkspace?._id) {
-      api.getActivity(activeWorkspace._id).then((r) => setActivities(r.logs));
-    }
     return res.task;
   };
 
@@ -304,9 +296,6 @@ function CollabeApp() {
   const handleUpdateTask = async (id, patch) => {
     const res = await api.updateTask(id, patch);
     setTasks((prev) => prev.map((t) => (t._id === id ? res.task : t)));
-    if (activeWorkspace?._id && (patch.status !== undefined || patch.assignees !== undefined)) {
-      api.getActivity(activeWorkspace._id).then((r) => setActivities(r.logs));
-    }
   };
 
   const handleDeleteTask = async (id) => {
@@ -405,7 +394,6 @@ function CollabeApp() {
     const res = await api.addWorkspaceMember(activeWorkspace._id, { email, role });
     setWorkspaces((prev) => prev.map((w) => (w._id === res.workspace._id ? res.workspace : w)));
     setActiveWorkspace(res.workspace);
-    api.getActivity(activeWorkspace._id).then((r) => setActivities(r.logs));
   };
 
   const handleRemoveMember = async (userId) => {
@@ -418,7 +406,6 @@ function CollabeApp() {
     const res = await api.updateWorkspaceMemberRole(activeWorkspace._id, userId, role);
     setWorkspaces((prev) => prev.map((w) => (w._id === res.workspace._id ? res.workspace : w)));
     setActiveWorkspace(res.workspace);
-    api.getActivity(activeWorkspace._id).then((r) => setActivities(r.logs));
   };
 
   if (loading) {
@@ -627,7 +614,6 @@ function CollabeApp() {
             <ActivityTeamView
               currentUser={user}
               workspace={activeWorkspace}
-              activities={activities}
               onInviteMember={handleInviteMember}
               onUpdateMemberRole={handleUpdateMemberRole}
               onRemoveMember={handleRemoveMember}

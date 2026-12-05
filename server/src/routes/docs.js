@@ -1,8 +1,6 @@
 import express from 'express';
 import { Doc } from '../models/Doc.js';
-import { Project } from '../models/Project.js';
 import { requireAuth } from '../middleware/auth.js';
-import { logActivity } from '../utils/activity.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -66,17 +64,6 @@ router.post('/', async (req, res) => {
     const populated = await Doc.findById(doc._id)
       .populate('author', 'name avatarColor')
       .populate('updatedBy', 'name avatarColor');
-
-    const proj = await Project.findById(project);
-    await logActivity({
-      workspace: proj?.workspace,
-      project,
-      actor: req.user._id,
-      actorName: req.user.name,
-      action: 'created doc',
-      entityType: 'doc',
-      entityTitle: doc.title,
-    });
 
     res.status(201).json({ doc: populated });
   } catch (err) {

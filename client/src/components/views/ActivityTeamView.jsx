@@ -1,10 +1,9 @@
 import React, { useState } from 'react';
-import { UserPlus, Trash2, Activity, Shield, Mail } from 'lucide-react';
+import { UserPlus, Trash2, Shield, Mail } from 'lucide-react';
 
 export default function ActivityTeamView({
   currentUser,
   workspace,
-  activities = [],
   onInviteMember,
   onUpdateMemberRole,
   onRemoveMember,
@@ -46,7 +45,7 @@ export default function ActivityTeamView({
   };
 
   return (
-    <div className="h-full overflow-y-auto p-6 grid lg:grid-cols-2 gap-6 max-w-6xl mx-auto">
+    <div className="h-full overflow-y-auto p-6 max-w-4xl mx-auto">
       {/* Team Panel */}
       <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-5 flex flex-col">
         <div className="flex items-center justify-between mb-4">
@@ -158,34 +157,6 @@ export default function ActivityTeamView({
               </div>
             );
           })}
-        </div>
-      </div>
-
-      {/* Activity Feed */}
-      <div className="rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-color)] p-5 flex flex-col">
-        <div className="flex items-center gap-2 mb-4">
-          <Activity className="w-4 h-4 text-[var(--accent)]" />
-          <h3 className="font-bold text-base font-display text-[var(--text-primary)]">Workspace Activity</h3>
-        </div>
-        <div className="space-y-3 overflow-y-auto flex-1">
-          {activities.map((log) => (
-            <div key={log._id} className="p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-color)]">
-              <div className="flex items-center justify-between gap-2 mb-1">
-                <span className="text-xs font-semibold text-[var(--text-primary)]">
-                  {log.actorName}{' '}
-                  <span className="font-normal text-[var(--text-secondary)]">{log.action}</span>{' '}
-                  <span className="text-[var(--accent)]">{log.entityTitle}</span>
-                </span>
-                <span className="text-[10px] text-[var(--text-muted)] shrink-0">
-                  {new Date(log.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
-                </span>
-              </div>
-              {log.details && <p className="text-[11px] text-[var(--text-secondary)]">{log.details}</p>}
-            </div>
-          ))}
-          {activities.length === 0 && (
-            <div className="text-xs text-[var(--text-muted)] text-center py-8">No recent activity logged yet.</div>
-          )}
         </div>
       </div>
     </div>
