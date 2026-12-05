@@ -1,0 +1,83 @@
+@import "tailwindcss";
+
+:root {
+  /* Light Theme — Clean warm neutral + golden amber accent */
+  --bg-app: #F5F5F7;
+  --bg-sidebar: #EBEBEF;
+  --bg-surface: #FFFFFF;
+  --bg-elevated: #F1F1F4;
+  --bg-input: #FFFFFF;
+  --bg-hover: #E5E5EA;
+  --border-color: #DCDCE2;
+  --text-primary: #18181B;
+  --text-secondary: #52525B;
+  --text-muted: #71717A;
+  --accent: #D99B26;
+  --accent-hover: #C28617;
+  --accent-fg: #FFFFFF;
+  --accent-soft: rgba(217, 155, 38, 0.14);
+  --accent-border: rgba(217, 155, 38, 0.42);
+  --link-blue: #2563EB;
+  --badge-green: #16A34A;
+  --grid-dot: rgba(24, 24, 27, 0.14);
+  color-scheme: light;
+}
+
+:root.dark {
+  /* Dark Theme — Matched to reference: deep charcoal + warm amber accent */
+  --bg-app: #1E1E1E;
+  --bg-sidebar: #171718;
+  --bg-surface: #232325;
+  --bg-elevated: #2A2A2D;
+  --bg-input: #1A1A1C;
+  --bg-hover: #303034;
+  --border-color: #323236;
+  --text-primary: #ECECEF;
+  --text-secondary: #A1A1AA;
+  --text-muted: #76767F;
+  --accent: #E5A93C;
+  --accent-hover: #F0B84E;
+  --accent-fg: #18181B;
+  --accent-soft: rgba(229, 169, 60, 0.15);
+  --accent-border: rgba(229, 169, 60, 0.45);
+  --link-blue: #60A5FA;
+  --badge-green: #4ADE80;
+  --grid-dot: rgba(255, 255, 255, 0.15);
+  color-scheme: dark;
+}
+
+@layer base {
+  body {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+    background-color: var(--bg-app);
+    color: var(--text-primary);
+    transition: background-color 150ms ease, color 150ms ease;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: 'Plus Jakarta Sans', 'Inter', system-ui, sans-serif;
+  }
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(128, 128, 136, 0.28);
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(128, 128, 136, 0.45);
+}
+
+.canvas-dot-grid {
+  background-image: radial-gradient(circle, var(--grid-dot) 1px, transparent 1px);
+}

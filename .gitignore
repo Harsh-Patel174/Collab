@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+client/node_modules/
+server/node_modules/
+
+# Environment variables (keep .env.example)
+.env
+.env.*
+!.env.example
+server/.env
+client/.env
+
+# Production builds
+dist/
+client/dist/
+build/
+
+# Logs & OS files
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db

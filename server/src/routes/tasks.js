@@ -1,0 +1,204 @@
+import express from 'express';
+import { Task } from '../models/Task.js';
+import { Project } from '../models/Project.js';
+import { requireAuth } from '../middleware/auth.js';
+import { logActivity } from '../utils/activity.js';
+
+const router = express.Router();
+router.use(requireAuth);
+
+const populateTask = (query) =>
+  query
+    .populate('assignees', 'name email avatarColor title')
+    .populate('comments.author', 'name email avatarColor title')
+    .populate('createdBy', 'name email avatarColor');
+
+router.get('/', async (req, res) => {
+  try {
+    const { projectId, status, priority, search } = req.query;
+    const filter = {};
+    if (projectId) filter.project = projectId;
+    if (status) filter.status = status;
+    if (priority) filter.priority = priority;
+    if (search) {
+      filter.$or = [
+        { title: { $regex: search, $options: 'i' } },
+        { description: { $regex: search, $options: 'i' } },
+      ];
+    }
+    const tasks = await populateTask(Task.find(filter).sort({ order: 1, createdAt: -1 }));
+    res.json({ tasks });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/', async (req, res) => {
+  try {
+    const {
+      project,
+      title,
+      description,
+      status,
+      priority,
+      assignees,
+      tags,
+      startDate,
+      dueDate,
+      estimatedHours,
+      subtasks,
+      linkedCanvasId,
+      linkedElementId,
+    } = req.body;
+
+    if (!project || !title?.trim()) {
+      return res.status(400).json({ error: 'Project ID and task title are required' });
+    }
+
+    const task = await Task.create({
+      project,
+      title: title.trim(),
+      description: description || '',
+      status: status || 'todo',
+      priority: priority || 'normal',
+      assignees: assignees || [],
+      tags: tags || [],
+      startDate: startDate || null,
+      dueDate: dueDate || null,
+      estimatedHours: estimatedHours || 0,
+      subtasks: subtasks || [],
+      linkedCanvasId: linkedCanvasId || null,
+      linkedElementId: linkedElementId || null,
+      createdBy: req.user._id,
+    });
+
+    const populated = await populateTask(Task.findById(task._id));
+    const proj = await Project.findById(project);
+
+    await logActivity({
+      workspace: proj?.workspace,
+      project,
+      actor: req.user._id,
+      actorName: req.user.name,
+      action: 'created task',
+      entityType: 'task',
+      entityTitle: task.title,
+    });
+
+    // Broadcast real-time update via Socket.IO if available
+    req.app.get('io')?.to(`project:${project}`).emit('task:created', populated);
+
+    res.status(201).json({ task: populated });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.put('/:id', async (req, res) => {
+  try {
+    const task = await Task.findById(req.params.id);
+    if (!task) return res.status(404).json({ error: 'Task not found' });
+
+    const updatable = [
+      'title',
+      'description',
+      'status',
+      'priority',
+      'assignees',
+      'tags',
+      'startDate',
+      'dueDate',
+      'estimatedHours',
+      'subtasks',
+      'linkedCanvasId',
+      'linkedElementId',
+      'order',
+    ];
+
+    const previousStatus = task.status;
+    for (const key of updatable) {
+      if (req.body[key] !== undefined) {
+        task[key] = req.body[key];
+      }
+    }
+    await task.save();
+
+    const populated = await populateTask(Task.findById(task._id));
+    if (req.body.status && req.body.status !== previousStatus) {
+      const proj = await Project.findById(task.project);
+      await logActivity({
+        workspace: proj?.workspace,
+        project: task.project,
+        actor: req.user._id,
+        actorName: req.user.name,
+        action: `moved task to ${req.body.status}`,
+        entityType: 'task',
+        entityTitle: task.title,
+      });
+    }
+
+    req.app.get('io')?.to(`project:${task.project}`).emit('task:updated', populated);
+    res.json({ task: populated });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete('/:id', async (req, res) => {
+  try {
+    const task = await Task.findByIdAndDelete(req.params.id);
+    if (!task) return res.status(404).json({ error: 'Task not found' });
+
+    const proj = await Project.findById(task.project);
+    await logActivity({
+      workspace: proj?.workspace,
+      project: task.project,
+      actor: req.user._id,
+      actorName: req.user.name,
+      action: 'deleted task',
+      entityType: 'task',
+      entityTitle: task.title,
+    });
+
+    req.app.get('io')?.to(`project:${task.project}`).emit('task:deleted', { taskId: task._id });
+    res.json({ success: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.post('/:id/comments', async (req, res) => {
+  try {
+    const { text } = req.body;
+    if (!text?.trim()) return res.status(400).json({ error: 'Comment text is required' });
+    const task = await Task.findById(req.params.id);
+    if (!task) return res.status(404).json({ error: 'Task not found' });
+
+    task.comments.push({ author: req.user._id, text: text.trim() });
+    await task.save();
+
+    const populated = await populateTask(Task.findById(task._id));
+    req.app.get('io')?.to(`project:${task.project}`).emit('task:updated', populated);
+    res.status(201).json({ task: populated });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+router.delete('/:id/comments/:commentId', async (req, res) => {
+  try {
+    const task = await Task.findById(req.params.id);
+    if (!task) return res.status(404).json({ error: 'Task not found' });
+
+    task.comments = task.comments.filter((c) => c._id.toString() !== req.params.commentId);
+    await task.save();
+
+    const populated = await populateTask(Task.findById(task._id));
+    req.app.get('io')?.to(`project:${task.project}`).emit('task:updated', populated);
+    res.json({ task: populated });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+export default router;
