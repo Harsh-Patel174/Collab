@@ -12,9 +12,94 @@ import {
   Plus,
   Trash2,
   Check,
+  Pipette,
 } from 'lucide-react';
 
 const COLORS = ['#E5A93C', '#22C55E', '#3B82F6', '#EC4899', '#10B981', '#F59E0B', '#EF4444'];
+
+function AccentColorPicker({ color, onChange }) {
+  const safeHex = /^#[0-9a-fA-F]{6}$/.test(color || '') ? color : '#E5A93C';
+  const [hexDraft, setHexDraft] = useState(safeHex);
+
+  useEffect(() => {
+    setHexDraft(safeHex);
+  }, [safeHex]);
+
+  const commitHex = () => {
+    const raw = hexDraft.trim();
+    const norm = raw.startsWith('#') ? raw : `#${raw}`;
+    if (/^#[0-9a-fA-F]{6}$/.test(norm)) {
+      onChange(norm.toUpperCase());
+    } else if (/^#[0-9a-fA-F]{3}$/.test(norm)) {
+      onChange(`#${norm[1]}${norm[1]}${norm[2]}${norm[2]}${norm[3]}${norm[3]}`.toUpperCase());
+    } else {
+      setHexDraft(safeHex);
+    }
+  };
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center gap-2 pt-0.5">
+        {COLORS.map((c) => (
+          <button
+            key={c}
+            type="button"
+            onClick={() => onChange(c)}
+            className={`w-7 h-7 rounded-full transition cursor-pointer ${
+              safeHex.toUpperCase() === c.toUpperCase()
+                ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)]'
+                : ''
+            }`}
+            style={{ backgroundColor: c }}
+          />
+        ))}
+        <label
+          title="Pick any custom color"
+          className={`w-7 h-7 rounded-full border border-[var(--border-color)] flex items-center justify-center cursor-pointer transition hover:scale-105 ${
+            !COLORS.some((c) => c.toUpperCase() === safeHex.toUpperCase())
+              ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)]'
+              : ''
+          }`}
+          style={{
+            background:
+              'conic-gradient(#EF4444, #F59E0B, #22C55E, #06B6D4, #3B82F6, #EC4899, #EF4444)',
+          }}
+        >
+          <span className="w-3.5 h-3.5 rounded-full bg-[var(--bg-surface)] flex items-center justify-center">
+            <Pipette className="w-2.5 h-2.5 text-[var(--text-primary)]" />
+          </span>
+          <input
+            type="color"
+            value={safeHex}
+            onChange={(e) => onChange(e.target.value.toUpperCase())}
+            className="sr-only"
+          />
+        </label>
+      </div>
+
+      <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-color)] max-w-[170px]">
+        <span
+          className="w-4 h-4 rounded border border-[var(--border-color)] shrink-0"
+          style={{ backgroundColor: safeHex }}
+        />
+        <input
+          type="text"
+          value={hexDraft}
+          onChange={(e) => setHexDraft(e.target.value)}
+          onBlur={commitHex}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              commitHex();
+            }
+          }}
+          placeholder="#E5A93C"
+          className="w-full bg-transparent text-xs font-mono text-[var(--text-primary)] focus:outline-none uppercase"
+        />
+      </div>
+    </div>
+  );
+}
 
 export const SPACE_ICONS = {
   FolderKanban,
@@ -139,19 +224,7 @@ export function EntityModal({ open, title, initialData, onClose, onSubmit, submi
           </div>
           <div>
             <label className="block text-xs font-medium text-[var(--text-secondary)] mb-2">Accent Color</label>
-            <div className="flex items-center gap-2">
-              {COLORS.map((c) => (
-                <button
-                  key={c}
-                  type="button"
-                  onClick={() => setColor(c)}
-                  className={`w-7 h-7 rounded-full transition cursor-pointer ${
-                    color === c ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)]' : ''
-                  }`}
-                  style={{ backgroundColor: c }}
-                />
-              ))}
-            </div>
+            <AccentColorPicker color={color} onChange={setColor} />
           </div>
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -303,20 +376,17 @@ export function SpaceModal({ open, initialData, onClose, onSubmit }) {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-[var(--text-secondary)] mb-2">Accent Color</label>
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                {COLORS.map((c) => (
-                  <button
-                    key={c}
-                    type="button"
-                    onClick={() => setColor(c)}
-                    className={`w-7 h-7 rounded-full transition cursor-pointer ${
-                      color === c ? 'ring-2 ring-[var(--accent)] ring-offset-2 ring-offset-[var(--bg-surface)]' : ''
-                    }`}
-                    style={{ backgroundColor: c }}
-                  />
-                ))}
+              <div className="flex items-center justify-between mb-2">
+                <label className="block text-xs font-medium text-[var(--text-secondary)]">Accent Color</label>
+                <span
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md text-[10px] font-semibold text-white shadow-xs"
+                  style={{ backgroundColor: color || '#E5A93C' }}
+                >
+                  <SpaceIcon name={icon} className="w-3 h-3" />
+                  Preview
+                </span>
               </div>
+              <AccentColorPicker color={color} onChange={setColor} />
             </div>
           </div>
 

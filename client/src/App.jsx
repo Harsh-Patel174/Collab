@@ -465,8 +465,17 @@ function CollabeApp() {
   };
 
   const handleDeleteDoc = async (id) => {
-    await api.deleteDoc(id);
-    setDocs((prev) => prev.filter((d) => d._id !== id));
+    const res = await api.deleteDoc(id);
+    const removed = new Set((res?.deletedIds && res.deletedIds.length ? res.deletedIds : [id]).map(String));
+    setDocs((prev) => prev.filter((d) => !removed.has(String(d._id))));
+  };
+
+  const handleRestoreDocVersion = async (docId, versionId) => {
+    const res = await api.restoreDocVersion(docId, versionId);
+    if (res?.doc) {
+      setDocs((prev) => prev.map((d) => (d._id === docId ? res.doc : d)));
+    }
+    return res?.doc;
   };
 
   // Docs Board CRUD handlers
@@ -704,6 +713,7 @@ function CollabeApp() {
               onCreateDoc={handleCreateDoc}
               onUpdateDoc={handleUpdateDoc}
               onDeleteDoc={handleDeleteDoc}
+              onRestoreDocVersion={handleRestoreDocVersion}
               onJumpToCanvas={(cid) => handleJumpToCanvas(cid)}
             />
           )}

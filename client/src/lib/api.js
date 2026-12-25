@@ -74,6 +74,7 @@ export const api = {
   getDocs: (projectId) => request(`/docs?projectId=${projectId}`),
   createDoc: (body) => request('/docs', { method: 'POST', body: JSON.stringify(body) }),
   updateDoc: (id, body) => request(`/docs/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
+  restoreDocVersion: (id, versionId) => request(`/docs/${id}/versions/${versionId}/restore`, { method: 'POST' }),
   deleteDoc: (id) => request(`/docs/${id}`, { method: 'DELETE' }),
 
   // Docs Boards

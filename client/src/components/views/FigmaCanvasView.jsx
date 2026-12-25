@@ -33,8 +33,37 @@ import {
   Edit3,
   ImagePlus,
   Video,
+  RotateCw,
+  RotateCcw,
+  Pipette,
+  Ban,
+  Spline,
+  Magnet,
+  Group,
+  Ungroup,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  AlignStartHorizontal,
+  AlignCenterHorizontal,
+  AlignEndHorizontal,
+  ChevronDown,
+  FileImage,
+  FileCode2,
 } from 'lucide-react';
 import { getSocket } from '../../lib/socket';
+import {
+  normalizeDegrees,
+  getPointsBounds,
+  getElementBounds,
+  getElementCenter,
+  getGroupBounds,
+  computeConnectorGeometry,
+  computeSnapAndGuides,
+  buildBoardSvgString,
+  triggerFileDownload,
+  exportBoardAsPng,
+} from './canvasUtils';
 
 const MAX_MEDIA_BYTES = 10 * 1024 * 1024; // 10 MB per media item
 
@@ -49,6 +78,7 @@ const TOOLS = [
   { id: 'text', label: 'Text (T)', icon: Type },
   { id: 'pen', label: 'Freehand Pen (P)', icon: Pencil },
   { id: 'arrow', label: 'Arrow (A)', icon: ArrowUpRight },
+  { id: 'connector', label: 'Smart Connector (K)', icon: Spline },
   { id: 'pin', label: 'Comment Pin (C)', icon: MessageCircle },
 ];
 
@@ -91,10 +121,24 @@ export default function FigmaCanvasView({
   const [elements, setElements] = useState([]);
   const [pins, setPins] = useState([]);
   const [tool, setTool] = useState('select');
-  const [selectedId, setSelectedId] = useState(null);
+  const [selectedIds, setSelectedIds] = useState([]);
+  const selectedId = selectedIds.length === 1 ? selectedIds[0] : null;
+  const setSelectedId = useCallback((id) => {
+    setSelectedIds(id ? [id] : []);
+  }, []);
   const [editingId, setEditingId] = useState(null);
+  const [rotatingId, setRotatingId] = useState(null);
+  const [activeColor, setActiveColor] = useState('#E5A93C');
+  const [recentColors, setRecentColors] = useState([]);
+  const [eyedropperProp, setEyedropperProp] = useState(null);
   const [activePinId, setActivePinId] = useState(null);
   const [showGrid, setShowGrid] = useState(true);
+  const [snapToGrid, setSnapToGrid] = useState(false);
+  const [alignGuides, setAlignGuides] = useState({ vertical: [], horizontal: [] });
+  const [marqueeRect, setMarqueeRect] = useState(null);
+  const [hoverConnectId, setHoverConnectId] = useState(null);
+  const [showExportMenu, setShowExportMenu] = useState(false);
+  const exportMenuRef = useRef(null);
   const [showLayers, setShowLayers] = useState(false);
   const [showTaskPicker, setShowTaskPicker] = useState(false);
   const [newBoardModal, setNewBoardModal] = useState(false);
@@ -128,20 +172,28 @@ export default function FigmaCanvasView({
   const replaceMediaElIdRef = useRef(null);
   const [mediaError, setMediaError] = useState('');
 
-  // Dismiss board right-click menu on outside click or Escape
+  // Dismiss board right-click menu and export dropdown on outside click or Escape
   useEffect(() => {
-    if (!boardMenu) return;
-    const close = () => setBoardMenu(null);
-    const onKey = (e) => {
-      if (e.key === 'Escape') setBoardMenu(null);
+    if (!boardMenu && !showExportMenu) return;
+    const close = (e) => {
+      setBoardMenu(null);
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
+        setShowExportMenu(false);
+      }
     };
-    window.addEventListener('click', close);
+    const onKey = (e) => {
+      if (e.key === 'Escape') {
+        setBoardMenu(null);
+        setShowExportMenu(false);
+      }
+    };
+    window.addEventListener('mousedown', close);
     window.addEventListener('keydown', onKey);
     return () => {
-      window.removeEventListener('click', close);
+      window.removeEventListener('mousedown', close);
       window.removeEventListener('keydown', onKey);
     };
-  }, [boardMenu]);
+  }, [boardMenu, showExportMenu]);
 
   // Sync local elements/pins when switching boards
   useEffect(() => {
@@ -271,6 +323,9 @@ export default function FigmaCanvasView({
       if (e.code === 'Space') {
         spaceDownRef.current = true;
       }
+      if (e.key === 'Escape') {
+        setEyedropperProp(null);
+      }
       const key = e.key.toLowerCase();
       if ((e.ctrlKey || e.metaKey) && key === 'z') {
         e.preventDefault();
@@ -278,14 +333,44 @@ export default function FigmaCanvasView({
         else handleUndo();
         return;
       }
-      if ((e.ctrlKey || e.metaKey) && key === 'd' && selectedId) {
+      if ((e.ctrlKey || e.metaKey) && key === 'd' && selectedIds.length > 0) {
         e.preventDefault();
         duplicateSelected();
         return;
       }
-      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedId) {
+      if ((e.ctrlKey || e.metaKey) && key === 'g') {
+        e.preventDefault();
+        if (e.shiftKey) ungroupSelected();
+        else if (selectedIds.length >= 2) groupSelected();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === ']') {
+        e.preventDefault();
+        bringToFront();
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && e.key === '[') {
+        e.preventDefault();
+        sendToBack();
+        return;
+      }
+      if ((e.key === 'Delete' || e.key === 'Backspace') && selectedIds.length > 0) {
         e.preventDefault();
         deleteSelected();
+        return;
+      }
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key) && selectedIds.length > 0) {
+        e.preventDefault();
+        const step = e.shiftKey ? 10 : 1;
+        const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
+        const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
+        const selSet = new Set(selectedIds);
+        const next = elements.map((el) =>
+          selSet.has(el.id) && !el.locked
+            ? { ...el, x: Math.round((el.x || 0) + dx), y: Math.round((el.y || 0) + dy) }
+            : el
+        );
+        commitChanges(next, pins, true);
         return;
       }
       const shortcutMap = {
@@ -299,6 +384,7 @@ export default function FigmaCanvasView({
         t: 'text',
         p: 'pen',
         a: 'arrow',
+        k: 'connector',
         c: 'pin',
       };
       if (!e.ctrlKey && !e.metaKey && shortcutMap[key]) {
@@ -370,9 +456,18 @@ export default function FigmaCanvasView({
 
     if (tool === 'select') {
       if (e.target === e.currentTarget || e.target.dataset.canvasBg === 'true') {
-        setSelectedId(null);
+        if (!e.shiftKey) {
+          setSelectedIds([]);
+        }
         setEditingId(null);
         setActivePinId(null);
+        interactionRef.current = {
+          mode: 'marquee',
+          startPt: pt,
+          additive: e.shiftKey,
+          baseSelection: e.shiftKey ? [...selectedIds] : [],
+        };
+        setMarqueeRect({ left: pt.x, top: pt.y, width: 0, height: 0 });
       }
       return;
     }
@@ -380,6 +475,47 @@ export default function FigmaCanvasView({
     // Creating a new element
     const id = uid();
     const maxZ = elements.reduce((m, el) => Math.max(m, el.zIndex || 1), 1) + 1;
+
+    if (tool === 'connector') {
+      const findConnectableAt = (p) =>
+        [...elements]
+          .sort((a, b) => (b.zIndex || 1) - (a.zIndex || 1))
+          .find((cand) => {
+            if (['pen', 'arrow', 'connector'].includes(cand.type)) return false;
+            const b = getElementBounds(cand, elements);
+            return p.x >= b.left - 8 && p.x <= b.right + 8 && p.y >= b.top - 8 && p.y <= b.bottom + 8;
+          });
+      const srcEl = findConnectableAt(pt);
+      const connEl = {
+        id,
+        type: 'connector',
+        x: pt.x,
+        y: pt.y,
+        width: 1,
+        height: 1,
+        stroke: activeColor || '#E5A93C',
+        strokeWidth: 2.5,
+        fill: 'transparent',
+        opacity: 1,
+        sourceId: srcEl?.id || null,
+        targetId: null,
+        connectorStyle: 'curved',
+        points: [
+          { x: 0, y: 0 },
+          { x: 1, y: 1 },
+        ],
+        zIndex: maxZ,
+      };
+      interactionRef.current = {
+        mode: 'create_connector',
+        elementId: id,
+        origin: pt,
+        sourceId: srcEl?.id || null,
+      };
+      setElements([...elements, connEl]);
+      setSelectedId(id);
+      return;
+    }
 
     if (tool === 'pen') {
       const penEl = {
@@ -389,7 +525,7 @@ export default function FigmaCanvasView({
         y: pt.y,
         width: 1,
         height: 1,
-        stroke: '#38BDF8',
+        stroke: activeColor || '#38BDF8',
         strokeWidth: 3,
         fill: 'transparent',
         opacity: 1,
@@ -478,7 +614,7 @@ export default function FigmaCanvasView({
         width: 120,
         height: 40,
         fill: 'transparent',
-        stroke: '#E5A93C',
+        stroke: activeColor || '#E5A93C',
         strokeWidth: 2.5,
         borderRadius: 0,
         points: [
@@ -512,8 +648,26 @@ export default function FigmaCanvasView({
 
   const handleElementPointerDown = (e, el) => {
     e.stopPropagation();
+    if (eyedropperProp) {
+      const sampled =
+        (el.fill && el.fill !== 'transparent' ? el.fill : null) ||
+        (el.stroke && el.stroke !== 'transparent' ? el.stroke : null) ||
+        (el.textColor && el.textColor.startsWith('#') ? el.textColor : null);
+      if (sampled) {
+        if (eyedropperProp === 'active') {
+          setActiveColor(sampled);
+        } else if (selectedId) {
+          updateSelectedProp({ [eyedropperProp]: sampled });
+        }
+        recordRecentColor(sampled);
+      }
+      setEyedropperProp(null);
+      return;
+    }
     if (e.button === 2) {
-      setSelectedId(el.id);
+      if (!selectedIds.includes(el.id)) {
+        setSelectedId(el.id);
+      }
       return;
     }
     if (tool === 'hand' || spaceDownRef.current) {
@@ -526,16 +680,86 @@ export default function FigmaCanvasView({
       return;
     }
 
-    setSelectedId(el.id);
+    if (tool === 'connector') {
+      const pt = toWorld(e.clientX, e.clientY);
+      const id = uid();
+      const maxZ = elements.reduce((m, item) => Math.max(m, item.zIndex || 1), 1) + 1;
+      const isConnectable = !['pen', 'arrow', 'connector'].includes(el.type);
+      const connEl = {
+        id,
+        type: 'connector',
+        x: pt.x,
+        y: pt.y,
+        width: 1,
+        height: 1,
+        stroke: activeColor || '#E5A93C',
+        strokeWidth: 2.5,
+        fill: 'transparent',
+        opacity: 1,
+        sourceId: isConnectable ? el.id : null,
+        targetId: null,
+        connectorStyle: 'curved',
+        points: [
+          { x: 0, y: 0 },
+          { x: 1, y: 1 },
+        ],
+        zIndex: maxZ,
+      };
+      interactionRef.current = {
+        mode: 'create_connector',
+        elementId: id,
+        origin: pt,
+        sourceId: isConnectable ? el.id : null,
+      };
+      setElements([...elements, connEl]);
+      setSelectedId(id);
+      return;
+    }
+
+    // Multi-select (Shift+Click) or Group selection
+    let nextSelected = selectedIds;
+    if (e.shiftKey) {
+      nextSelected = selectedIds.includes(el.id)
+        ? selectedIds.filter((id) => id !== el.id)
+        : [...selectedIds, el.id];
+      setSelectedIds(nextSelected);
+    } else if (!selectedIds.includes(el.id)) {
+      if (el.groupId) {
+        nextSelected = elements.filter((item) => item.groupId === el.groupId).map((item) => item.id);
+      } else {
+        nextSelected = [el.id];
+      }
+      setSelectedIds(nextSelected);
+    }
+
     setActivePinId(null);
     if (el.locked || editingId === el.id) return;
 
     const pt = toWorld(e.clientX, e.clientY);
+    const moveTargets = elements.filter((item) => nextSelected.includes(item.id) && !item.locked);
+    if (moveTargets.length === 0) return;
+
     interactionRef.current = {
       mode: 'move',
       elementId: el.id,
       startPt: pt,
-      origEl: { ...el },
+      origElements: moveTargets.map((m) => ({ ...m })),
+    };
+  };
+
+  const handleGroupRotatePointerDown = (e, bounds) => {
+    e.stopPropagation();
+    const selEls = elements.filter((el) => selectedIds.includes(el.id) && !el.locked);
+    if (selEls.length < 2 || !bounds) return;
+    const pt = toWorld(e.clientX, e.clientY);
+    const center = { x: bounds.cx, y: bounds.cy };
+    const startPointerAngle = Math.atan2(pt.y - center.y, pt.x - center.x) * (180 / Math.PI);
+    setRotatingId('group');
+    interactionRef.current = {
+      mode: 'rotate_group',
+      center,
+      startPointerAngle,
+      origElements: selEls.map((el) => ({ ...el })),
     };
   };
 
@@ -549,6 +773,22 @@ export default function FigmaCanvasView({
       handle,
       startPt: pt,
       origEl: { ...el },
+    };
+  };
+
+  const handleRotatePointerDown = (e, el) => {
+    e.stopPropagation();
+    if (el.locked) return;
+    const pt = toWorld(e.clientX, e.clientY);
+    const center = getElementCenter(el);
+    const startPointerAngle = Math.atan2(pt.y - center.y, pt.x - center.x) * (180 / Math.PI);
+    setRotatingId(el.id);
+    interactionRef.current = {
+      mode: 'rotate',
+      elementId: el.id,
+      center,
+      startPointerAngle,
+      startRotation: el.rotation || 0,
     };
   };
 
@@ -579,40 +819,172 @@ export default function FigmaCanvasView({
       return;
     }
 
+    if (inter.mode === 'marquee') {
+      const left = Math.min(inter.startPt.x, pt.x);
+      const top = Math.min(inter.startPt.y, pt.y);
+      const width = Math.abs(pt.x - inter.startPt.x);
+      const height = Math.abs(pt.y - inter.startPt.y);
+      setMarqueeRect({ left, top, width, height });
+
+      if (width > 3 || height > 3) {
+        const right = left + width;
+        const bottom = top + height;
+        const hits = elements
+          .filter((el) => {
+            const b = getElementBounds(el, elements);
+            return b.left <= right && b.right >= left && b.top <= bottom && b.bottom >= top;
+          })
+          .map((el) => el.id);
+        const merged = inter.additive
+          ? Array.from(new Set([...inter.baseSelection, ...hits]))
+          : hits;
+        setSelectedIds(merged);
+      }
+      return;
+    }
+
     if (inter.mode === 'move') {
-      const dx = pt.x - inter.startPt.x;
-      const dy = pt.y - inter.startPt.y;
+      const rawDx = pt.x - inter.startPt.x;
+      const rawDy = pt.y - inter.startPt.y;
+      const snapped = computeSnapAndGuides({
+        movingOrigElements: inter.origElements,
+        rawDx,
+        rawDy,
+        allElements: elements,
+        zoom,
+        snapToGrid,
+      });
+      setAlignGuides(snapped.guides);
+      const origById = new Map(inter.origElements.map((o) => [o.id, o]));
+      setElements((prev) =>
+        prev.map((item) => {
+          const o = origById.get(item.id);
+          if (!o) return item;
+          return {
+            ...item,
+            x: Math.round((o.x || 0) + snapped.dx),
+            y: Math.round((o.y || 0) + snapped.dy),
+          };
+        })
+      );
+      return;
+    }
+
+    if (inter.mode === 'rotate_group') {
+      const curAngle = Math.atan2(pt.y - inter.center.y, pt.x - inter.center.x) * (180 / Math.PI);
+      let deltaDeg = curAngle - inter.startPointerAngle;
+      if (e.shiftKey) {
+        deltaDeg = Math.round(deltaDeg / 15) * 15;
+      }
+      const rad = (deltaDeg * Math.PI) / 180;
+      const cos = Math.cos(rad);
+      const sin = Math.sin(rad);
+      const origById = new Map(inter.origElements.map((o) => [o.id, o]));
+      setElements((prev) =>
+        prev.map((item) => {
+          const o = origById.get(item.id);
+          if (!o) return item;
+          const oc = getElementCenter(o, prev);
+          const rx = oc.x - inter.center.x;
+          const ry = oc.y - inter.center.y;
+          const ncx = inter.center.x + rx * cos - ry * sin;
+          const ncy = inter.center.y + rx * sin + ry * cos;
+          const dx = ncx - oc.x;
+          const dy = ncy - oc.y;
+          return {
+            ...item,
+            x: Math.round((o.x || 0) + dx),
+            y: Math.round((o.y || 0) + dy),
+            rotation: normalizeDegrees((o.rotation || 0) + deltaDeg),
+          };
+        })
+      );
+      return;
+    }
+
+    if (inter.mode === 'create_connector') {
+      const targetCand = [...elements]
+        .sort((a, b) => (b.zIndex || 1) - (a.zIndex || 1))
+        .find((cand) => {
+          if (cand.id === inter.elementId || cand.id === inter.sourceId) return false;
+          if (['pen', 'arrow', 'connector'].includes(cand.type)) return false;
+          const b = getElementBounds(cand, elements);
+          return pt.x >= b.left - 10 && pt.x <= b.right + 10 && pt.y >= b.top - 10 && pt.y <= b.bottom + 10;
+        });
+      setHoverConnectId(targetCand?.id || null);
+      const dx = pt.x - inter.origin.x;
+      const dy = pt.y - inter.origin.y;
       setElements((prev) =>
         prev.map((item) =>
           item.id === inter.elementId
-            ? { ...item, x: Math.round(inter.origEl.x + dx), y: Math.round(inter.origEl.y + dy) }
+            ? {
+                ...item,
+                targetId: targetCand?.id || null,
+                points: [
+                  { x: 0, y: 0 },
+                  { x: dx, y: dy },
+                ],
+              }
             : item
         )
       );
       return;
     }
 
+    if (inter.mode === 'rotate') {
+      const curAngle = Math.atan2(pt.y - inter.center.y, pt.x - inter.center.x) * (180 / Math.PI);
+      let rawDeg = inter.startRotation + (curAngle - inter.startPointerAngle);
+      if (e.shiftKey) {
+        rawDeg = Math.round(rawDeg / 15) * 15;
+      } else {
+        // Gentle magnetic snap to 0/90/180/270 when within 3 degrees
+        const nearest90 = Math.round(rawDeg / 90) * 90;
+        if (Math.abs(rawDeg - nearest90) <= 3) rawDeg = nearest90;
+      }
+      const nextRot = normalizeDegrees(rawDeg);
+      setElements((prev) =>
+        prev.map((item) => (item.id === inter.elementId ? { ...item, rotation: nextRot } : item))
+      );
+      return;
+    }
+
     if (inter.mode === 'resize') {
-      const dx = pt.x - inter.startPt.x;
-      const dy = pt.y - inter.startPt.y;
+      const worldDx = pt.x - inter.startPt.x;
+      const worldDy = pt.y - inter.startPt.y;
       const o = inter.origEl;
-      let nx = o.x;
-      let ny = o.y;
+      const theta = ((o.rotation || 0) * Math.PI) / 180;
+      const cos = Math.cos(theta);
+      const sin = Math.sin(theta);
+
+      // Project world drag delta into element's local rotated axes
+      const dx = worldDx * cos + worldDy * sin;
+      const dy = -worldDx * sin + worldDy * cos;
+
       let nw = o.width;
       let nh = o.height;
+      let localShiftX = 0;
+      let localShiftY = 0;
 
-      if (inter.handle.includes('e')) nw = Math.max(40, o.width + dx);
-      if (inter.handle.includes('s')) nh = Math.max(30, o.height + dy);
-      if (inter.handle.includes('w')) {
-        const nextW = Math.max(40, o.width - dx);
-        nx = o.x + (o.width - nextW);
-        nw = nextW;
+      if (inter.handle.includes('e')) {
+        nw = Math.max(40, o.width + dx);
+        localShiftX = (nw - o.width) / 2;
+      } else if (inter.handle.includes('w')) {
+        nw = Math.max(40, o.width - dx);
+        localShiftX = -(nw - o.width) / 2;
       }
-      if (inter.handle.includes('n')) {
-        const nextH = Math.max(30, o.height - dy);
-        ny = o.y + (o.height - nextH);
-        nh = nextH;
+
+      if (inter.handle.includes('s')) {
+        nh = Math.max(30, o.height + dy);
+        localShiftY = (nh - o.height) / 2;
+      } else if (inter.handle.includes('n')) {
+        nh = Math.max(30, o.height - dy);
+        localShiftY = -(nh - o.height) / 2;
       }
+
+      const worldCenterX = o.x + o.width / 2 + (localShiftX * cos - localShiftY * sin);
+      const worldCenterY = o.y + o.height / 2 + (localShiftX * sin + localShiftY * cos);
+      const nx = worldCenterX - nw / 2;
+      const ny = worldCenterY - nh / 2;
 
       setElements((prev) =>
         prev.map((item) =>
@@ -663,9 +1035,17 @@ export default function FigmaCanvasView({
     const inter = interactionRef.current;
     if (!inter) return;
     interactionRef.current = null;
+    setRotatingId(null);
+    setAlignGuides({ vertical: [], horizontal: [] });
+    setMarqueeRect(null);
+    setHoverConnectId(null);
 
-    if (['move', 'resize', 'draw_pen', 'create_drag'].includes(inter.mode)) {
-      if (inter.mode === 'create_drag') {
+    if (
+      ['move', 'resize', 'rotate', 'rotate_group', 'draw_pen', 'create_drag', 'create_connector'].includes(
+        inter.mode
+      )
+    ) {
+      if (inter.mode === 'create_drag' || inter.mode === 'create_connector') {
         setTool('select');
       }
       commitChanges(elements, pins, true);
@@ -680,45 +1060,194 @@ export default function FigmaCanvasView({
     commitChanges(next, pins, true);
   };
 
+  const recordRecentColor = (hex) => {
+    if (!hex || typeof hex !== 'string' || !/^#[0-9a-fA-F]{6}$/i.test(hex)) return;
+    const norm = hex.toUpperCase();
+    setRecentColors((prev) => [norm, ...prev.filter((c) => c.toUpperCase() !== norm)].slice(0, 6));
+  };
+
+  const applyColorChoice = (prop, color) => {
+    recordRecentColor(color);
+    if (prop === 'active') {
+      setActiveColor(color);
+      if (selectedElement && (selectedElement.type === 'pen' || selectedElement.type === 'arrow')) {
+        updateSelectedProp({ stroke: color });
+      }
+      return;
+    }
+    updateSelectedProp({ [prop]: color });
+  };
+
+  const handleEyedropperPick = async (prop) => {
+    if (typeof window !== 'undefined' && 'EyeDropper' in window) {
+      try {
+        const dropper = new window.EyeDropper();
+        const result = await dropper.open();
+        if (result?.sRGBHex) {
+          applyColorChoice(prop, result.sRGBHex);
+        }
+      } catch {
+        // user cancelled EyeDropper
+      }
+      return;
+    }
+    setEyedropperProp((prev) => (prev === prop ? null : prop));
+  };
+
+  const selectedElements = elements.filter((el) => selectedIds.includes(el.id));
+  const groupBounds = selectedElements.length > 1 ? getGroupBounds(selectedElements, elements) : null;
   const deleteSelected = () => {
-    if (!selectedId) return;
-    const next = elements.filter((el) => el.id !== selectedId);
-    setSelectedId(null);
+    if (selectedIds.length === 0) return;
+    const delSet = new Set(selectedIds);
+    const next = elements
+      .filter((el) => !delSet.has(el.id))
+      .map((el) => {
+        if (el.type !== 'connector') return el;
+        return {
+          ...el,
+          sourceId: delSet.has(el.sourceId) ? null : el.sourceId,
+          targetId: delSet.has(el.targetId) ? null : el.targetId,
+        };
+      });
+    setSelectedIds([]);
     commitChanges(next, pins, true);
   };
 
   const duplicateSelected = () => {
-    if (!selectedElement) return;
-    const copy = {
-      ...selectedElement,
-      id: uid(),
-      x: selectedElement.x + 28,
-      y: selectedElement.y + 28,
-      zIndex: elements.reduce((m, el) => Math.max(m, el.zIndex || 1), 1) + 1,
-    };
-    const next = [...elements, copy];
-    setSelectedId(copy.id);
+    if (selectedElements.length === 0) return;
+    let nextZ = elements.reduce((m, el) => Math.max(m, el.zIndex || 1), 1);
+    const idMap = new Map();
+    const newGroupId = selectedElements.some((el) => el.groupId) ? `grp-${uid()}` : null;
+    const copies = selectedElements.map((el) => {
+      const newId = uid();
+      idMap.set(el.id, newId);
+      nextZ += 1;
+      return {
+        ...el,
+        id: newId,
+        groupId: el.groupId ? newGroupId : null,
+        x: (el.x || 0) + 28,
+        y: (el.y || 0) + 28,
+        zIndex: nextZ,
+      };
+    });
+    // Remap internal connector endpoints if both ends were duplicated
+    const fixedCopies = copies.map((c) =>
+      c.type === 'connector'
+        ? {
+            ...c,
+            sourceId: idMap.get(c.sourceId) || c.sourceId,
+            targetId: idMap.get(c.targetId) || c.targetId,
+          }
+        : c
+    );
+    const next = [...elements, ...fixedCopies];
+    setSelectedIds(fixedCopies.map((c) => c.id));
     commitChanges(next, pins, true);
   };
 
   const bringToFront = (targetId) => {
-    const id = targetId || selectedId;
-    if (!id) return;
-    const maxZ = elements.reduce((m, el) => Math.max(m, el.zIndex || 1), 1);
-    const next = elements.map((el) => (el.id === id ? { ...el, zIndex: maxZ + 1 } : el));
+    const ids = targetId ? [targetId] : selectedIds;
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    let maxZ = elements.reduce((m, el) => Math.max(m, el.zIndex || 1), 1);
+    const next = elements.map((el) => {
+      if (!idSet.has(el.id)) return el;
+      maxZ += 1;
+      return { ...el, zIndex: maxZ };
+    });
     commitChanges(next, pins, true);
   };
 
   const sendToBack = (targetId) => {
-    const id = targetId || selectedId;
-    if (!id) return;
+    const ids = targetId ? [targetId] : selectedIds;
+    if (ids.length === 0) return;
+    const idSet = new Set(ids);
+    const targets = [...elements]
+      .filter((el) => idSet.has(el.id))
+      .sort((a, b) => (a.zIndex || 1) - (b.zIndex || 1));
     const others = [...elements]
-      .filter((el) => el.id !== id)
+      .filter((el) => !idSet.has(el.id))
       .sort((a, b) => (a.zIndex || 1) - (b.zIndex || 1));
     const zMap = new Map();
-    zMap.set(id, 1);
-    others.forEach((el, idx) => zMap.set(el.id, idx + 2));
+    targets.forEach((el, idx) => zMap.set(el.id, idx + 1));
+    others.forEach((el, idx) => zMap.set(el.id, targets.length + idx + 1));
     const next = elements.map((el) => ({ ...el, zIndex: zMap.get(el.id) ?? 1 }));
+    commitChanges(next, pins, true);
+  };
+
+  const groupSelected = () => {
+    if (selectedIds.length < 2) return;
+    const gid = `grp-${uid()}`;
+    const selSet = new Set(selectedIds);
+    const next = elements.map((el) => (selSet.has(el.id) ? { ...el, groupId: gid } : el));
+    commitChanges(next, pins, true);
+  };
+
+  const ungroupSelected = () => {
+    if (selectedIds.length === 0) return;
+    const selSet = new Set(selectedIds);
+    const next = elements.map((el) => (selSet.has(el.id) ? { ...el, groupId: null } : el));
+    commitChanges(next, pins, true);
+  };
+
+  const alignSelected = (mode) => {
+    if (selectedElements.length < 2 || !groupBounds) return;
+    const selSet = new Set(selectedIds);
+    const next = elements.map((el) => {
+      if (!selSet.has(el.id) || el.locked) return el;
+      const b = getElementBounds(el, elements);
+      let dx = 0;
+      let dy = 0;
+      if (mode === 'left') dx = groupBounds.left - b.left;
+      else if (mode === 'center') dx = groupBounds.cx - b.cx;
+      else if (mode === 'right') dx = groupBounds.right - b.right;
+      else if (mode === 'top') dy = groupBounds.top - b.top;
+      else if (mode === 'middle') dy = groupBounds.cy - b.cy;
+      else if (mode === 'bottom') dy = groupBounds.bottom - b.bottom;
+      return {
+        ...el,
+        x: Math.round((el.x || 0) + dx),
+        y: Math.round((el.y || 0) + dy),
+      };
+    });
+    commitChanges(next, pins, true);
+  };
+
+  const rotateGroupBy = (deltaDeg) => {
+    if (selectedElements.length === 0) return;
+    if (selectedElements.length === 1) {
+      rotateElementBy(selectedElements[0].id, deltaDeg);
+      return;
+    }
+    if (!groupBounds) return;
+    const rad = (deltaDeg * Math.PI) / 180;
+    const cos = Math.cos(rad);
+    const sin = Math.sin(rad);
+    const selSet = new Set(selectedIds);
+    const next = elements.map((el) => {
+      if (!selSet.has(el.id) || el.locked) return el;
+      const oc = getElementCenter(el, elements);
+      const rx = oc.x - groupBounds.cx;
+      const ry = oc.y - groupBounds.cy;
+      const ncx = groupBounds.cx + rx * cos - ry * sin;
+      const ncy = groupBounds.cy + rx * sin + ry * cos;
+      return {
+        ...el,
+        x: Math.round((el.x || 0) + (ncx - oc.x)),
+        y: Math.round((el.y || 0) + (ncy - oc.y)),
+        rotation: normalizeDegrees((el.rotation || 0) + deltaDeg),
+      };
+    });
+    commitChanges(next, pins, true);
+  };
+
+  const rotateElementBy = (targetId, deltaDeg) => {
+    const id = targetId || selectedId;
+    if (!id) return;
+    const next = elements.map((el) =>
+      el.id === id ? { ...el, rotation: normalizeDegrees((el.rotation || 0) + deltaDeg) } : el
+    );
     commitChanges(next, pins, true);
   };
 
@@ -895,12 +1424,21 @@ export default function FigmaCanvasView({
     const blob = new Blob([JSON.stringify({ title: activeBoard.title, elements, pins }, null, 2)], {
       type: 'application/json',
     });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${activeBoard.title.replace(/\s+/g, '-').toLowerCase()}.collab.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    triggerFileDownload(blob, `${activeBoard.title.replace(/\s+/g, '-').toLowerCase()}.collab.json`);
+  };
+
+  const exportBoardSvg = () => {
+    if (!activeBoard) return;
+    const isDark = document.documentElement.classList.contains('dark');
+    const svgStr = buildBoardSvgString({ elements, isDark });
+    const blob = new Blob([svgStr], { type: 'image/svg+xml;charset=utf-8' });
+    triggerFileDownload(blob, `${activeBoard.title.replace(/\s+/g, '-').toLowerCase()}.svg`);
+  };
+
+  const handleExportPng = async () => {
+    if (!activeBoard) return;
+    const isDark = document.documentElement.classList.contains('dark');
+    await exportBoardAsPng({ title: activeBoard.title, elements, isDark });
   };
 
   const statusMap = Object.fromEntries(statuses.map((s) => [s.id, s]));
@@ -1000,13 +1538,55 @@ export default function FigmaCanvasView({
             <Layers className="w-3.5 h-3.5" /> Layers
           </button>
 
-          <button
-            onClick={exportBoardJson}
-            title="Export board JSON"
-            className="p-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
-          >
-            <Download className="w-3.5 h-3.5" />
-          </button>
+          <div ref={exportMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setShowExportMenu((v) => !v)}
+              title="Export board as PNG, SVG, or JSON"
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] text-xs font-medium cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Export</span>
+              <ChevronDown className="w-3 h-3 opacity-70" />
+            </button>
+            {showExportMenu && (
+              <div className="absolute right-0 top-full mt-1.5 w-44 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-color)] shadow-2xl py-1.5 text-xs z-50">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    handleExportPng();
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <FileImage className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  Export as PNG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    exportBoardSvg();
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <FileCode2 className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  Export as SVG
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowExportMenu(false);
+                    exportBoardJson();
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2 text-left text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  Export JSON
+                </button>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -1037,7 +1617,7 @@ export default function FigmaCanvasView({
                     key={el.id}
                     onClick={() => setSelectedId(el.id)}
                     className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between cursor-pointer ${
-                      el.id === selectedId
+                      selectedIds.includes(el.id)
                         ? 'bg-[var(--accent-soft)] text-[var(--text-primary)] border border-[var(--accent-border)] font-semibold'
                         : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]'
                     }`}
@@ -1126,7 +1706,52 @@ export default function FigmaCanvasView({
             >
               <Video className="w-4 h-4" />
             </button>
+            <div className="h-px bg-[var(--border-color)] my-0.5" />
+            <label
+              title={`Color Picker (${activeColor}) — click to pick drawing color`}
+              className="p-1.5 rounded-xl hover:bg-[var(--bg-hover)] transition cursor-pointer flex items-center justify-center relative"
+            >
+              <span
+                className="w-5 h-5 rounded-full border-2 border-[var(--border-color)] shadow-sm block"
+                style={{ backgroundColor: activeColor }}
+              />
+              <input
+                type="color"
+                value={activeColor}
+                onChange={(e) => applyColorChoice('active', e.target.value)}
+                className="sr-only"
+              />
+            </label>
+            <button
+              type="button"
+              onClick={() => handleEyedropperPick('active')}
+              title="Eyedropper — sample color from screen/canvas"
+              className={`p-2 rounded-xl transition cursor-pointer ${
+                eyedropperProp === 'active'
+                  ? 'bg-[var(--accent)] text-[var(--accent-fg)]'
+                  : 'text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--bg-hover)]'
+              }`}
+            >
+              <Pipette className="w-4 h-4" />
+            </button>
           </div>
+
+          {eyedropperProp && (
+            <div
+              onPointerDown={(e) => e.stopPropagation()}
+              className="absolute top-4 left-1/2 -translate-x-1/2 z-40 px-3.5 py-1.5 rounded-full bg-[var(--bg-surface)] border border-[var(--accent-border)] text-xs font-medium text-[var(--text-primary)] shadow-xl flex items-center gap-2"
+            >
+              <Pipette className="w-3.5 h-3.5 text-[var(--accent)]" />
+              <span>Click any canvas element to pick color</span>
+              <button
+                type="button"
+                onClick={() => setEyedropperProp(null)}
+                className="text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          )}
 
           {mediaError && (
             <div
@@ -1194,6 +1819,15 @@ export default function FigmaCanvasView({
             >
               <Grid className="w-3.5 h-3.5" />
             </button>
+            <button
+              onClick={() => setSnapToGrid((v) => !v)}
+              title={snapToGrid ? 'Snap to Grid: ON (24px)' : 'Snap to Grid: OFF'}
+              className={`p-1.5 rounded-lg cursor-pointer ${
+                snapToGrid ? 'text-[var(--accent)] bg-[var(--accent-soft)]' : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Magnet className="w-3.5 h-3.5" />
+            </button>
           </div>
 
           {/* Transformed World Layer */}
@@ -1209,15 +1843,17 @@ export default function FigmaCanvasView({
             {[...elements]
               .sort((a, b) => (a.zIndex || 1) - (b.zIndex || 1))
               .map((el) => {
-                const isSelected = el.id === selectedId;
+                const isSelected = selectedIds.includes(el.id);
+                const showSingleHandles = isSelected && selectedIds.length === 1 && !el.locked;
+                const isConnectTarget = hoverConnectId === el.id;
                 const isEditing = el.id === editingId;
+                const isRotating = el.id === rotatingId;
+                const rotStyle = el.rotation ? `rotate(${el.rotation}deg)` : undefined;
                 const linkedTask = el.linkedTaskId ? tasks.find((t) => t._id === el.linkedTaskId) : null;
 
-                // Freehand Pen SVG
-                if (el.type === 'pen') {
-                  const pathD = (el.points || [])
-                    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
-                    .join(' ');
+                // Smart Connector Between Elements
+                if (el.type === 'connector') {
+                  const g = computeConnectorGeometry(el, elements);
                   return (
                     <svg
                       key={el.id}
@@ -1225,38 +1861,132 @@ export default function FigmaCanvasView({
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        setSelectedId(el.id);
+                        if (!selectedIds.includes(el.id)) setSelectedId(el.id);
                         setBoardMenu({ x: e.clientX, y: e.clientY, kind: 'element', element: el });
                       }}
                       style={{
                         position: 'absolute',
-                        left: el.x,
-                        top: el.y,
+                        left: 0,
+                        top: 0,
+                        width: 1,
+                        height: 1,
                         overflow: 'visible',
                         opacity: el.opacity ?? 1,
-                        pointerEvents: 'auto',
+                        pointerEvents: 'none',
                       }}
-                      className="cursor-move"
                     >
+                      <defs>
+                        <marker
+                          id={`conn-${el.id}`}
+                          markerWidth="10"
+                          markerHeight="10"
+                          refX="8"
+                          refY="3"
+                          orient="auto"
+                        >
+                          <path d="M0,0 L0,6 L9,3 z" fill={isSelected ? '#A855F7' : el.stroke || '#E5A93C'} />
+                        </marker>
+                      </defs>
                       <path
-                        d={pathD}
+                        d={g.pathD}
                         fill="none"
-                        stroke={el.stroke || '#38BDF8'}
-                        strokeWidth={el.strokeWidth || 3}
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
+                        stroke="transparent"
+                        strokeWidth={16}
+                        style={{ pointerEvents: 'stroke', cursor: 'pointer' }}
                       />
                       {isSelected && (
                         <path
-                          d={pathD}
+                          d={g.pathD}
                           fill="none"
                           stroke="#A855F7"
-                          strokeWidth={(el.strokeWidth || 3) + 4}
-                          strokeOpacity={0.35}
-                          strokeLinecap="round"
+                          strokeWidth={(el.strokeWidth || 2.5) + 4}
+                          strokeOpacity={0.3}
+                          style={{ pointerEvents: 'none' }}
                         />
                       )}
+                      <path
+                        d={g.pathD}
+                        fill="none"
+                        stroke={isSelected ? '#A855F7' : el.stroke || '#E5A93C'}
+                        strokeWidth={el.strokeWidth || 2.5}
+                        markerEnd={`url(#conn-${el.id})`}
+                        style={{ pointerEvents: 'none' }}
+                      />
+                      {isSelected && (
+                        <>
+                          <circle cx={g.x1} cy={g.y1} r={4.5} fill="#fff" stroke="#A855F7" strokeWidth={2} />
+                          <circle cx={g.x2} cy={g.y2} r={4.5} fill="#A855F7" stroke="#fff" strokeWidth={1.5} />
+                        </>
+                      )}
                     </svg>
+                  );
+                }
+
+                // Freehand Pen SVG
+                if (el.type === 'pen') {
+                  const pathD = (el.points || [])
+                    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x} ${p.y}`)
+                    .join(' ');
+                  const bounds = getPointsBounds(el);
+                  return (
+                    <React.Fragment key={el.id}>
+                      <svg
+                        onPointerDown={(e) => handleElementPointerDown(e, el)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setSelectedId(el.id);
+                          setBoardMenu({ x: e.clientX, y: e.clientY, kind: 'element', element: el });
+                        }}
+                        style={{
+                          position: 'absolute',
+                          left: el.x,
+                          top: el.y,
+                          overflow: 'visible',
+                          opacity: el.opacity ?? 1,
+                          transform: rotStyle,
+                          transformOrigin: `${bounds.cx}px ${bounds.cy}px`,
+                          pointerEvents: 'auto',
+                        }}
+                        className="cursor-move"
+                      >
+                        <path
+                          d={pathD}
+                          fill="none"
+                          stroke={el.stroke || '#38BDF8'}
+                          strokeWidth={el.strokeWidth || 3}
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                        />
+                        {isSelected && (
+                          <path
+                            d={pathD}
+                            fill="none"
+                            stroke="#A855F7"
+                            strokeWidth={(el.strokeWidth || 3) + 4}
+                            strokeOpacity={0.35}
+                            strokeLinecap="round"
+                          />
+                        )}
+                      </svg>
+                      {showSingleHandles && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            left: el.x + bounds.minX,
+                            top: el.y + bounds.minY,
+                            width: bounds.width,
+                            height: bounds.height,
+                            transform: rotStyle,
+                            transformOrigin: 'center center',
+                            pointerEvents: 'none',
+                          }}
+                          className="border border-dashed border-violet-500/70 rounded z-30"
+                        >
+                          <RotationHandle el={el} isRotating={isRotating} onStart={handleRotatePointerDown} />
+                        </div>
+                      )}
+                    </React.Fragment>
                   );
                 }
 
@@ -1264,50 +1994,72 @@ export default function FigmaCanvasView({
                 if (el.type === 'arrow') {
                   const p0 = el.points?.[0] || { x: 0, y: 0 };
                   const p1 = el.points?.[1] || { x: el.width || 100, y: 0 };
+                  const bounds = getPointsBounds(el);
                   return (
-                    <svg
-                      key={el.id}
-                      onPointerDown={(e) => handleElementPointerDown(e, el)}
-                      onContextMenu={(e) => {
-                        e.preventDefault();
-                        e.stopPropagation();
-                        setSelectedId(el.id);
-                        setBoardMenu({ x: e.clientX, y: e.clientY, kind: 'element', element: el });
-                      }}
-                      style={{
-                        position: 'absolute',
-                        left: el.x,
-                        top: el.y,
-                        overflow: 'visible',
-                        pointerEvents: 'auto',
-                      }}
-                      className="cursor-move"
-                    >
-                      <defs>
-                        <marker
-                          id={`arrow-${el.id}`}
-                          markerWidth="10"
-                          markerHeight="10"
-                          refX="8"
-                          refY="3"
-                          orient="auto"
+                    <React.Fragment key={el.id}>
+                      <svg
+                        onPointerDown={(e) => handleElementPointerDown(e, el)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setSelectedId(el.id);
+                          setBoardMenu({ x: e.clientX, y: e.clientY, kind: 'element', element: el });
+                        }}
+                        style={{
+                          position: 'absolute',
+                          left: el.x,
+                          top: el.y,
+                          overflow: 'visible',
+                          opacity: el.opacity ?? 1,
+                          transform: rotStyle,
+                          transformOrigin: `${bounds.cx}px ${bounds.cy}px`,
+                          pointerEvents: 'auto',
+                        }}
+                        className="cursor-move"
+                      >
+                        <defs>
+                          <marker
+                            id={`arrow-${el.id}`}
+                            markerWidth="10"
+                            markerHeight="10"
+                            refX="8"
+                            refY="3"
+                            orient="auto"
+                          >
+                            <path d="M0,0 L0,6 L9,3 z" fill={el.stroke || '#38BDF8'} />
+                          </marker>
+                        </defs>
+                        <line
+                          x1={p0.x}
+                          y1={p0.y}
+                          x2={p1.x}
+                          y2={p1.y}
+                          stroke={el.stroke || '#38BDF8'}
+                          strokeWidth={el.strokeWidth || 2.5}
+                          markerEnd={`url(#arrow-${el.id})`}
+                        />
+                        {isSelected && (
+                          <circle cx={p1.x} cy={p1.y} r={5} fill="#A855F7" stroke="#fff" strokeWidth={1.5} />
+                        )}
+                      </svg>
+                      {showSingleHandles && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            left: el.x + bounds.minX,
+                            top: el.y + bounds.minY,
+                            width: bounds.width,
+                            height: bounds.height,
+                            transform: rotStyle,
+                            transformOrigin: 'center center',
+                            pointerEvents: 'none',
+                          }}
+                          className="border border-dashed border-violet-500/70 rounded z-30"
                         >
-                          <path d="M0,0 L0,6 L9,3 z" fill={el.stroke || '#38BDF8'} />
-                        </marker>
-                      </defs>
-                      <line
-                        x1={p0.x}
-                        y1={p0.y}
-                        x2={p1.x}
-                        y2={p1.y}
-                        stroke={el.stroke || '#38BDF8'}
-                        strokeWidth={el.strokeWidth || 2.5}
-                        markerEnd={`url(#arrow-${el.id})`}
-                      />
-                      {isSelected && (
-                        <circle cx={p1.x} cy={p1.y} r={5} fill="#A855F7" stroke="#fff" strokeWidth={1.5} />
+                          <RotationHandle el={el} isRotating={isRotating} onStart={handleRotatePointerDown} />
+                        </div>
                       )}
-                    </svg>
+                    </React.Fragment>
                   );
                 }
 
@@ -1330,23 +2082,34 @@ export default function FigmaCanvasView({
                         width: el.width,
                         height: el.height,
                         opacity: el.opacity ?? 1,
+                        transform: rotStyle,
+                        transformOrigin: 'center center',
                         borderRadius: `${el.borderRadius ?? 12}px`,
                         borderColor: isSelected ? '#A855F7' : el.stroke || 'transparent',
                         borderWidth: el.strokeWidth ?? 1,
                         borderStyle: 'solid',
                         pointerEvents: 'auto',
                       }}
-                      className={`cursor-move overflow-hidden shadow-xl bg-black/20 ${
+                      className={`cursor-move shadow-xl bg-black/20 ${
                         isSelected ? 'ring-2 ring-violet-500/70' : ''
                       }`}
                     >
-                      <img
-                        src={el.mediaUrl}
-                        alt={el.fileName || 'Uploaded image'}
-                        draggable={false}
-                        className="w-full h-full object-contain pointer-events-none select-none"
-                      />
-                      {isSelected && !el.locked && <ResizeHandles el={el} onStart={handleResizePointerDown} />}
+                      <div className="w-full h-full overflow-hidden" style={{ borderRadius: `${Math.max(0, (el.borderRadius ?? 12) - 1)}px` }}>
+                        <img
+                          src={el.mediaUrl}
+                          alt={el.fileName || 'Uploaded image'}
+                          draggable={false}
+                          className="w-full h-full object-contain pointer-events-none select-none"
+                        />
+                      </div>
+                      {showSingleHandles && (
+                        <ResizeHandles
+                          el={el}
+                          isRotating={isRotating}
+                          onStart={handleResizePointerDown}
+                          onRotateStart={handleRotatePointerDown}
+                        />
+                      )}
                     </div>
                   );
                 }
@@ -1370,28 +2133,39 @@ export default function FigmaCanvasView({
                         width: el.width,
                         height: el.height,
                         opacity: el.opacity ?? 1,
+                        transform: rotStyle,
+                        transformOrigin: 'center center',
                         borderRadius: `${el.borderRadius ?? 12}px`,
                         borderColor: isSelected ? '#A855F7' : el.stroke || '#323236',
                         borderWidth: el.strokeWidth ?? 1.5,
                         borderStyle: 'solid',
                         pointerEvents: 'auto',
                       }}
-                      className={`bg-[#141416] overflow-hidden shadow-2xl flex flex-col ${
+                      className={`bg-[#141416] shadow-2xl flex flex-col ${
                         isSelected ? 'ring-2 ring-violet-500/70' : ''
                       }`}
                     >
-                      <div className="h-6 px-2.5 bg-black/50 border-b border-white/10 flex items-center justify-between text-[10px] text-zinc-300 cursor-move shrink-0">
-                        <span className="truncate font-medium">{el.fileName || 'Video'}</span>
-                        <span className="text-zinc-500">Drag</span>
+                      <div className="w-full h-full flex flex-col overflow-hidden" style={{ borderRadius: `${Math.max(0, (el.borderRadius ?? 12) - 1)}px` }}>
+                        <div className="h-6 px-2.5 bg-black/50 border-b border-white/10 flex items-center justify-between text-[10px] text-zinc-300 cursor-move shrink-0">
+                          <span className="truncate font-medium">{el.fileName || 'Video'}</span>
+                          <span className="text-zinc-500">Drag</span>
+                        </div>
+                        <video
+                          src={el.mediaUrl}
+                          controls
+                          playsInline
+                          onPointerDown={(e) => e.stopPropagation()}
+                          className="w-full flex-1 min-h-0 bg-black object-contain"
+                        />
                       </div>
-                      <video
-                        src={el.mediaUrl}
-                        controls
-                        playsInline
-                        onPointerDown={(e) => e.stopPropagation()}
-                        className="w-full flex-1 min-h-0 bg-black object-contain"
-                      />
-                      {isSelected && !el.locked && <ResizeHandles el={el} onStart={handleResizePointerDown} />}
+                      {showSingleHandles && (
+                        <ResizeHandles
+                          el={el}
+                          isRotating={isRotating}
+                          onStart={handleResizePointerDown}
+                          onRotateStart={handleRotatePointerDown}
+                        />
+                      )}
                     </div>
                   );
                 }
@@ -1415,6 +2189,9 @@ export default function FigmaCanvasView({
                         top: el.y,
                         width: el.width,
                         minHeight: el.height,
+                        opacity: el.opacity ?? 1,
+                        transform: rotStyle,
+                        transformOrigin: 'center center',
                         pointerEvents: 'auto',
                       }}
                       className={`rounded-xl bg-[var(--bg-surface)] border-2 p-3.5 shadow-xl cursor-move flex flex-col justify-between ${
@@ -1446,6 +2223,9 @@ export default function FigmaCanvasView({
                           Open Task Details →
                         </button>
                       )}
+                      {showSingleHandles && (
+                        <RotationHandle el={el} isRotating={isRotating} onStart={handleRotatePointerDown} />
+                      )}
                     </div>
                   );
                 }
@@ -1473,6 +2253,8 @@ export default function FigmaCanvasView({
                         width: el.width,
                         height: el.height,
                         opacity: el.opacity ?? 1,
+                        transform: rotStyle,
+                        transformOrigin: 'center center',
                         pointerEvents: 'auto',
                       }}
                       className={`cursor-move flex items-center justify-center ${
@@ -1511,7 +2293,14 @@ export default function FigmaCanvasView({
                           el.text
                         )}
                       </div>
-                      {isSelected && !el.locked && <ResizeHandles el={el} onStart={handleResizePointerDown} />}
+                      {showSingleHandles && (
+                        <ResizeHandles
+                          el={el}
+                          isRotating={isRotating}
+                          onStart={handleResizePointerDown}
+                          onRotateStart={handleRotatePointerDown}
+                        />
+                      )}
                     </div>
                   );
                 }
@@ -1543,6 +2332,8 @@ export default function FigmaCanvasView({
                       borderStyle: el.type === 'frame' ? 'solid' : 'solid',
                       borderRadius: el.type === 'ellipse' ? '9999px' : `${el.borderRadius ?? 8}px`,
                       opacity: el.opacity ?? 1,
+                      transform: rotStyle,
+                      transformOrigin: 'center center',
                       color: el.textColor || '#F8FAFC',
                       fontSize: `${el.fontSize || 14}px`,
                       pointerEvents: 'auto',
@@ -1616,10 +2407,113 @@ export default function FigmaCanvasView({
                       </button>
                     )}
 
-                    {isSelected && !el.locked && <ResizeHandles el={el} onStart={handleResizePointerDown} />}
+                    {showSingleHandles && (
+                      <ResizeHandles
+                        el={el}
+                        isRotating={isRotating}
+                        onStart={handleResizePointerDown}
+                        onRotateStart={handleRotatePointerDown}
+                      />
+                    )}
                   </div>
                 );
               })}
+
+            {/* Smart Connector Target Ring */}
+            {hoverConnectId && (() => {
+              const targetEl = elements.find((x) => x.id === hoverConnectId);
+              if (!targetEl) return null;
+              const tb = getElementBounds(targetEl, elements);
+              return (
+                <div
+                  style={{
+                    left: tb.left - 5,
+                    top: tb.top - 5,
+                    width: tb.width + 10,
+                    height: tb.height + 10,
+                  }}
+                  className="absolute rounded-xl border-2 border-cyan-400 shadow-[0_0_16px_rgba(34,211,238,0.45)] pointer-events-none z-40"
+                />
+              );
+            })()}
+
+            {/* Multi-Select Group Bounding Box & Group Rotation Handle */}
+            {groupBounds && (
+              <div
+                style={{
+                  left: groupBounds.left - 4,
+                  top: groupBounds.top - 4,
+                  width: groupBounds.width + 8,
+                  height: groupBounds.height + 8,
+                }}
+                className="absolute border-2 border-dashed border-violet-500/80 rounded-lg pointer-events-none z-30"
+              >
+                <div
+                  onPointerDown={(e) => handleGroupRotatePointerDown(e, groupBounds)}
+                  title="Drag to rotate selected group (Hold Shift to snap 15°)"
+                  className="absolute -top-8 left-1/2 -translate-x-1/2 flex flex-col items-center z-40 cursor-grab active:cursor-grabbing pointer-events-auto"
+                >
+                  <div className="w-5 h-5 rounded-full bg-white border-2 border-violet-600 shadow-md flex items-center justify-center hover:scale-110 transition">
+                    <RotateCw className="w-2.5 h-2.5 text-violet-700" />
+                  </div>
+                  <div className="w-px h-3 bg-violet-500/80" />
+                </div>
+              </div>
+            )}
+
+            {/* Marquee Selection Box */}
+            {marqueeRect && marqueeRect.width > 1 && (
+              <div
+                style={{
+                  left: marqueeRect.left,
+                  top: marqueeRect.top,
+                  width: marqueeRect.width,
+                  height: marqueeRect.height,
+                }}
+                className="absolute border border-violet-400 bg-violet-500/15 rounded-sm pointer-events-none z-50"
+              />
+            )}
+
+            {/* Smart Magnetic Alignment Guides */}
+            {(alignGuides.vertical.length > 0 || alignGuides.horizontal.length > 0) && (
+              <svg
+                style={{
+                  position: 'absolute',
+                  left: 0,
+                  top: 0,
+                  width: 1,
+                  height: 1,
+                  overflow: 'visible',
+                  pointerEvents: 'none',
+                }}
+                className="z-50"
+              >
+                {alignGuides.vertical.map((g, idx) => (
+                  <line
+                    key={`vg-${idx}`}
+                    x1={g.x}
+                    y1={g.y1}
+                    x2={g.x}
+                    y2={g.y2}
+                    stroke="#EC4899"
+                    strokeWidth={1.5 / zoom}
+                    strokeDasharray={`${4 / zoom} ${3 / zoom}`}
+                  />
+                ))}
+                {alignGuides.horizontal.map((g, idx) => (
+                  <line
+                    key={`hg-${idx}`}
+                    x1={g.x1}
+                    y1={g.y}
+                    x2={g.x2}
+                    y2={g.y}
+                    stroke="#EC4899"
+                    strokeWidth={1.5 / zoom}
+                    strokeDasharray={`${4 / zoom} ${3 / zoom}`}
+                  />
+                ))}
+              </svg>
+            )}
 
             {/* Spatial Comment Pins */}
             {pins.map((pin) => (
@@ -1723,6 +2617,167 @@ export default function FigmaCanvasView({
           </div>
         </div>
 
+        {/* Multi-Select Properties Inspector */}
+        {selectedElements.length > 1 && (
+          <div
+            onPointerDown={(e) => e.stopPropagation()}
+            className="w-64 bg-[var(--bg-sidebar)] border-l border-[var(--border-color)] p-4 overflow-y-auto shrink-0 z-20 space-y-4"
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
+                {selectedElements.length} Selected
+              </span>
+              <div className="flex items-center gap-1">
+                <button
+                  onClick={duplicateSelected}
+                  title="Duplicate (Ctrl+D)"
+                  className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                >
+                  <Copy className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  onClick={deleteSelected}
+                  title="Delete selected"
+                  className="p-1.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-rose-400 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Grouping Actions */}
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={groupSelected}
+                title="Group selected elements (Ctrl+G)"
+                className="py-1.5 px-2 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] text-xs font-semibold flex items-center justify-center gap-1.5 cursor-pointer hover:opacity-90"
+              >
+                <Group className="w-3.5 h-3.5" /> Group
+              </button>
+              <button
+                type="button"
+                onClick={ungroupSelected}
+                disabled={!selectedElements.some((el) => el.groupId)}
+                title="Ungroup (Ctrl+Shift+G)"
+                className="py-1.5 px-2 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] text-xs text-[var(--text-primary)] flex items-center justify-center gap-1.5 cursor-pointer hover:bg-[var(--bg-hover)] disabled:opacity-40"
+              >
+                <Ungroup className="w-3.5 h-3.5" /> Ungroup
+              </button>
+            </div>
+
+            {/* Align Elements */}
+            <div>
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
+                Align Selection
+              </label>
+              <div className="grid grid-cols-6 gap-1">
+                <button
+                  type="button"
+                  onClick={() => alignSelected('left')}
+                  title="Align Left"
+                  className="p-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                >
+                  <AlignLeft className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => alignSelected('center')}
+                  title="Align Horizontal Center"
+                  className="p-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                >
+                  <AlignCenter className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => alignSelected('right')}
+                  title="Align Right"
+                  className="p-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                >
+                  <AlignRight className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => alignSelected('top')}
+                  title="Align Top"
+                  className="p-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                >
+                  <AlignStartHorizontal className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => alignSelected('middle')}
+                  title="Align Vertical Middle"
+                  className="p-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                >
+                  <AlignCenterHorizontal className="w-3.5 h-3.5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => alignSelected('bottom')}
+                  title="Align Bottom"
+                  className="p-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center justify-center cursor-pointer"
+                >
+                  <AlignEndHorizontal className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+
+            {/* Rotate Group */}
+            <div>
+              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
+                Rotate Selection
+              </label>
+              <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => rotateGroupBy(-90)}
+                  className="py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" /> -90°
+                </button>
+                <button
+                  type="button"
+                  onClick={() => rotateGroupBy(45)}
+                  className="py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] cursor-pointer"
+                >
+                  +45°
+                </button>
+                <button
+                  type="button"
+                  onClick={() => rotateGroupBy(90)}
+                  className="py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <RotateCw className="w-3 h-3" /> +90°
+                </button>
+              </div>
+            </div>
+
+            {/* Z-Order */}
+            <div className="grid grid-cols-2 gap-2 pt-2 border-t border-[var(--border-color)]">
+              <button
+                onClick={() => bringToFront()}
+                title="Ctrl+]"
+                className="py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:bg-[var(--bg-hover)] text-xs text-[var(--text-primary)] flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <ArrowUp className="w-3 h-3" /> Front
+              </button>
+              <button
+                onClick={() => sendToBack()}
+                title="Ctrl+["
+                className="py-1.5 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:bg-[var(--bg-hover)] text-xs text-[var(--text-primary)] flex items-center justify-center gap-1 cursor-pointer"
+              >
+                <ArrowDown className="w-3 h-3" /> Back
+              </button>
+            </div>
+
+            <div className="text-[10px] text-[var(--text-muted)] space-y-1 pt-2 border-t border-[var(--border-color)]">
+              <div>Arrow keys: nudge 1px (Shift: 10px)</div>
+              <div>Ctrl+] / [: Front / Back • Ctrl+G: Group</div>
+            </div>
+          </div>
+        )}
+
         {/* Right Figma Properties Inspector */}
         {selectedElement && (
           <div
@@ -1730,9 +2785,21 @@ export default function FigmaCanvasView({
             className="w-64 bg-[var(--bg-sidebar)] border-l border-[var(--border-color)] p-4 overflow-y-auto shrink-0 z-20 space-y-4"
           >
             <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)]">
-                {selectedElement.type}
-              </span>
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span className="text-xs font-bold uppercase tracking-wider text-[var(--text-primary)] truncate">
+                  {selectedElement.type}
+                </span>
+                {selectedElement.groupId && (
+                  <button
+                    type="button"
+                    onClick={ungroupSelected}
+                    title="Ungroup (Ctrl+Shift+G)"
+                    className="px-1.5 py-0.5 rounded bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] text-[10px] font-semibold cursor-pointer"
+                  >
+                    Ungroup
+                  </button>
+                )}
+              </div>
               <div className="flex items-center gap-1">
                 <button
                   onClick={() => updateSelectedProp({ locked: !selectedElement.locked })}
@@ -1805,75 +2872,121 @@ export default function FigmaCanvasView({
               ))}
             </div>
 
-            {/* Fill Swatches */}
-            <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
-                Fill Color
-              </label>
-              <div className="grid grid-cols-6 gap-1.5">
-                {SWATCHES.map((c) => (
-                  <button
-                    key={c}
-                    onClick={() => updateSelectedProp({ fill: c })}
-                    className={`w-6 h-6 rounded-md border border-[var(--border-color)] cursor-pointer ${
-                      selectedElement.fill === c ? 'ring-2 ring-[var(--accent)]' : ''
-                    }`}
-                    style={{ backgroundColor: c }}
+            {/* Rotation Control */}
+            <div className="space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
+                  <RotateCw className="w-3 h-3" /> Rotation
+                </span>
+                <div className="bg-[var(--bg-input)] border border-[var(--border-color)] rounded-lg px-2 py-1 flex items-center gap-1">
+                  <input
+                    type="number"
+                    value={Math.round(selectedElement.rotation || 0)}
+                    onChange={(e) => updateSelectedProp({ rotation: normalizeDegrees(e.target.value) })}
+                    className="w-12 bg-transparent text-right text-xs text-[var(--text-primary)] focus:outline-none"
                   />
-                ))}
+                  <span className="text-[10px] text-[var(--text-muted)]">°</span>
+                </div>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={359}
+                value={normalizeDegrees(selectedElement.rotation || 0)}
+                onChange={(e) => updateSelectedProp({ rotation: Number(e.target.value) })}
+                className="w-full accent-[var(--accent)]"
+              />
+              <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                <button
+                  type="button"
+                  onClick={() => rotateElementBy(selectedElement.id, -90)}
+                  title="Rotate 90° left"
+                  className="py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" /> -90°
+                </button>
+                <button
+                  type="button"
+                  onClick={() => updateSelectedProp({ rotation: 0 })}
+                  title="Reset rotation to 0°"
+                  className="py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] cursor-pointer"
+                >
+                  0°
+                </button>
+                <button
+                  type="button"
+                  onClick={() => rotateElementBy(selectedElement.id, 90)}
+                  title="Rotate 90° right"
+                  className="py-1 rounded-lg bg-[var(--bg-surface)] border border-[var(--border-color)] hover:bg-[var(--bg-hover)] text-[var(--text-primary)] flex items-center justify-center gap-1 cursor-pointer"
+                >
+                  <RotateCw className="w-3 h-3" /> +90°
+                </button>
               </div>
             </div>
 
-            {/* Stroke Swatches */}
-            <div>
-              <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
-                Stroke Color
-              </label>
-              <div className="grid grid-cols-6 gap-1.5">
-                {SWATCHES.map((c) => (
-                  <button
-                    key={c}
-                    onClick={() => updateSelectedProp({ stroke: c })}
-                    className={`w-6 h-6 rounded-md border border-[var(--border-color)] cursor-pointer ${
-                      selectedElement.stroke === c ? 'ring-2 ring-[var(--accent)]' : ''
-                    }`}
-                    style={{ backgroundColor: c }}
-                  />
-                ))}
-              </div>
-            </div>
-
-            {/* Text Color Swatches + Custom Color Picker */}
-            <div>
-              <div className="flex items-center justify-between mb-2">
-                <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                  Text Color
+            {/* Smart Connector Routing Style */}
+            {selectedElement.type === 'connector' && (
+              <div>
+                <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)] mb-2">
+                  Connector Path
                 </label>
-                <input
-                  type="color"
-                  value={
-                    selectedElement.textColor && selectedElement.textColor.startsWith('#')
-                      ? selectedElement.textColor
-                      : '#ECECEF'
-                  }
-                  onChange={(e) => updateSelectedProp({ textColor: e.target.value })}
-                  title="Custom text color"
-                  className="w-5 h-5 rounded overflow-hidden border border-[var(--border-color)] cursor-pointer bg-transparent p-0"
-                />
+                <div className="grid grid-cols-3 gap-1.5 text-[11px]">
+                  {[
+                    ['curved', 'Curved'],
+                    ['elbow', 'Elbow'],
+                    ['straight', 'Straight'],
+                  ].map(([val, lbl]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => updateSelectedProp({ connectorStyle: val })}
+                      className={`py-1.5 rounded-lg border font-medium transition cursor-pointer ${
+                        (selectedElement.connectorStyle || 'curved') === val
+                          ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)] font-semibold'
+                          : 'bg-[var(--bg-surface)] border-[var(--border-color)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <div className="grid grid-cols-6 gap-1.5">
-                {SWATCHES.map((c) => (
-                  <button
-                    key={c}
-                    onClick={() => updateSelectedProp({ textColor: c })}
-                    className={`w-6 h-6 rounded-md border border-[var(--border-color)] cursor-pointer ${
-                      selectedElement.textColor === c ? 'ring-2 ring-[var(--accent)]' : ''
-                    }`}
-                    style={{ backgroundColor: c }}
-                  />
-                ))}
-              </div>
-            </div>
+            )}
+
+            {/* Fill Color Picker */}
+            <InspectorColorSection
+              label="Fill Color"
+              value={selectedElement.fill}
+              fallbackHex="#2A2A2D"
+              allowTransparent
+              recentColors={recentColors}
+              eyedropperActive={eyedropperProp === 'fill'}
+              onPick={(color) => applyColorChoice('fill', color)}
+              onEyedropper={() => handleEyedropperPick('fill')}
+            />
+
+            {/* Stroke Color Picker */}
+            <InspectorColorSection
+              label="Stroke Color"
+              value={selectedElement.stroke}
+              fallbackHex="#E5A93C"
+              allowTransparent
+              recentColors={recentColors}
+              eyedropperActive={eyedropperProp === 'stroke'}
+              onPick={(color) => applyColorChoice('stroke', color)}
+              onEyedropper={() => handleEyedropperPick('stroke')}
+            />
+
+            {/* Text Color Picker */}
+            <InspectorColorSection
+              label="Text Color"
+              value={selectedElement.textColor}
+              fallbackHex="#ECECEF"
+              recentColors={recentColors}
+              eyedropperActive={eyedropperProp === 'textColor'}
+              onPick={(color) => applyColorChoice('textColor', color)}
+              onEyedropper={() => handleEyedropperPick('textColor')}
+            />
 
             {/* Opacity & Radius */}
             <div className="space-y-3">
@@ -2051,7 +3164,46 @@ export default function FigmaCanvasView({
                 onClick={() => {
                   const targetEl = boardMenu.element;
                   setBoardMenu(null);
-                  bringToFront(targetEl.id);
+                  if (selectedIds.length > 1) {
+                    rotateGroupBy(90);
+                  } else {
+                    rotateElementBy(targetEl.id, 90);
+                  }
+                }}
+                className="w-full px-3 py-2 flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <RotateCw className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Rotate +90°
+              </button>
+              {selectedIds.length > 1 && (
+                <button
+                  onClick={() => {
+                    setBoardMenu(null);
+                    groupSelected();
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <Group className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  Group ({selectedIds.length})
+                </button>
+              )}
+              {(selectedIds.some((id) => elements.find((x) => x.id === id)?.groupId) || boardMenu.element?.groupId) && (
+                <button
+                  onClick={() => {
+                    setBoardMenu(null);
+                    ungroupSelected();
+                  }}
+                  className="w-full px-3 py-2 flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                >
+                  <Ungroup className="w-3.5 h-3.5 text-[var(--accent)]" />
+                  Ungroup
+                </button>
+              )}
+              <button
+                onClick={() => {
+                  const targetEl = boardMenu.element;
+                  setBoardMenu(null);
+                  bringToFront(selectedIds.length > 1 ? null : targetEl.id);
                 }}
                 className="w-full px-3 py-2 flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
@@ -2062,7 +3214,7 @@ export default function FigmaCanvasView({
                 onClick={() => {
                   const targetEl = boardMenu.element;
                   setBoardMenu(null);
-                  sendToBack(targetEl.id);
+                  sendToBack(selectedIds.length > 1 ? null : targetEl.id);
                 }}
                 className="w-full px-3 py-2 flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
               >
@@ -2074,14 +3226,18 @@ export default function FigmaCanvasView({
                 onClick={() => {
                   const targetEl = boardMenu.element;
                   setBoardMenu(null);
-                  const next = elements.filter((item) => item.id !== targetEl.id);
-                  if (selectedId === targetEl.id) setSelectedId(null);
-                  commitChanges(next, pins, true);
+                  if (selectedIds.length > 1 && selectedIds.includes(targetEl.id)) {
+                    deleteSelected();
+                  } else {
+                    const next = elements.filter((item) => item.id !== targetEl.id);
+                    setSelectedIds((prev) => prev.filter((id) => id !== targetEl.id));
+                    commitChanges(next, pins, true);
+                  }
                 }}
                 className="w-full px-3 py-2 flex items-center gap-2 text-left text-rose-400 hover:bg-rose-500/10 cursor-pointer"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                Delete
+                Delete{selectedIds.length > 1 ? ` (${selectedIds.length})` : ''}
               </button>
             </>
           ) : (
@@ -2096,6 +3252,17 @@ export default function FigmaCanvasView({
               >
                 <Edit3 className="w-3.5 h-3.5 text-[var(--accent)]" />
                 Edit
+              </button>
+              <button
+                onClick={() => {
+                  const targetEl = boardMenu.element;
+                  setBoardMenu(null);
+                  rotateElementBy(targetEl.id, 90);
+                }}
+                className="w-full px-3 py-2 flex items-center gap-2 text-left text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+              >
+                <RotateCw className="w-3.5 h-3.5 text-[var(--accent)]" />
+                Rotate +90°
               </button>
               <button
                 onClick={() => {
@@ -2182,7 +3349,182 @@ export default function FigmaCanvasView({
   );
 }
 
-function ResizeHandles({ el, onStart }) {
+function InspectorColorSection({
+  label,
+  value,
+  fallbackHex = '#E5A93C',
+  allowTransparent = false,
+  recentColors = [],
+  eyedropperActive = false,
+  onPick,
+  onEyedropper,
+}) {
+  const isHex = typeof value === 'string' && /^#[0-9a-fA-F]{6}$/i.test(value);
+  const pickerHex = isHex ? value : fallbackHex;
+  const isTransparent = value === 'transparent';
+  const [hexDraft, setHexDraft] = useState(value || fallbackHex);
+
+  useEffect(() => {
+    setHexDraft(value || fallbackHex);
+  }, [value, fallbackHex]);
+
+  const commitHexDraft = () => {
+    const trimmed = hexDraft.trim();
+    if (allowTransparent && trimmed.toLowerCase() === 'transparent') {
+      onPick('transparent');
+      return;
+    }
+    const normalized = trimmed.startsWith('#') ? trimmed : `#${trimmed}`;
+    if (/^#[0-9a-fA-F]{6}$/.test(normalized)) {
+      onPick(normalized.toUpperCase());
+    } else if (/^#[0-9a-fA-F]{3}$/.test(normalized)) {
+      const r = normalized[1];
+      const g = normalized[2];
+      const b = normalized[3];
+      onPick(`#${r}${r}${g}${g}${b}${b}`.toUpperCase());
+    } else {
+      setHexDraft(value || fallbackHex);
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <label className="block text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+          {label}
+        </label>
+        <div className="flex items-center gap-1">
+          <button
+            type="button"
+            onClick={onEyedropper}
+            title={`Sample ${label.toLowerCase()} with eyedropper`}
+            className={`p-1 rounded border transition cursor-pointer ${
+              eyedropperActive
+                ? 'bg-[var(--accent)] border-[var(--accent)] text-[var(--accent-fg)]'
+                : 'bg-[var(--bg-input)] border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+            }`}
+          >
+            <Pipette className="w-3 h-3" />
+          </button>
+          {allowTransparent && (
+            <button
+              type="button"
+              onClick={() => onPick('transparent')}
+              title="Set transparent"
+              className={`p-1 rounded border transition cursor-pointer ${
+                isTransparent
+                  ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
+                  : 'bg-[var(--bg-input)] border-[var(--border-color)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+              }`}
+            >
+              <Ban className="w-3 h-3" />
+            </button>
+          )}
+          <input
+            type="color"
+            value={pickerHex}
+            onChange={(e) => onPick(e.target.value.toUpperCase())}
+            title={`Pick custom ${label.toLowerCase()}`}
+            className="w-5 h-5 rounded overflow-hidden border border-[var(--border-color)] cursor-pointer bg-transparent p-0"
+          />
+        </div>
+      </div>
+
+      {/* Hex Input + Preview */}
+      <div className="flex items-center gap-2 bg-[var(--bg-input)] border border-[var(--border-color)] rounded-lg px-2 py-1">
+        <label
+          title="Open color picker"
+          className="w-4 h-4 rounded border border-[var(--border-color)] shrink-0 cursor-pointer block"
+          style={{
+            backgroundColor: isTransparent ? 'transparent' : pickerHex,
+            backgroundImage: isTransparent
+              ? 'linear-gradient(45deg, rgba(128,128,128,0.35) 25%, transparent 25%, transparent 75%, rgba(128,128,128,0.35) 75%), linear-gradient(45deg, rgba(128,128,128,0.35) 25%, transparent 25%, transparent 75%, rgba(128,128,128,0.35) 75%)'
+              : undefined,
+            backgroundSize: isTransparent ? '8px 8px' : undefined,
+            backgroundPosition: isTransparent ? '0 0, 4px 4px' : undefined,
+          }}
+        >
+          <input
+            type="color"
+            value={pickerHex}
+            onChange={(e) => onPick(e.target.value.toUpperCase())}
+            className="sr-only"
+          />
+        </label>
+        <input
+          type="text"
+          value={hexDraft}
+          onChange={(e) => setHexDraft(e.target.value)}
+          onBlur={commitHexDraft}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              commitHexDraft();
+              e.currentTarget.blur();
+            }
+          }}
+          placeholder="#E5A93C"
+          className="w-full bg-transparent text-xs font-mono text-[var(--text-primary)] focus:outline-none uppercase"
+        />
+      </div>
+
+      <div className="grid grid-cols-6 gap-1.5">
+        {SWATCHES.map((c) => (
+          <button
+            key={c}
+            type="button"
+            onClick={() => onPick(c)}
+            className={`w-6 h-6 rounded-md border border-[var(--border-color)] cursor-pointer ${
+              value?.toUpperCase?.() === c.toUpperCase() ? 'ring-2 ring-[var(--accent)]' : ''
+            }`}
+            style={{ backgroundColor: c }}
+          />
+        ))}
+      </div>
+
+      {recentColors.length > 0 && (
+        <div className="flex items-center gap-1.5 pt-0.5">
+          <span className="text-[10px] text-[var(--text-muted)] shrink-0">Recent:</span>
+          <div className="flex items-center gap-1 flex-wrap">
+            {recentColors.map((c) => (
+              <button
+                key={c}
+                type="button"
+                title={c}
+                onClick={() => onPick(c)}
+                className={`w-4 h-4 rounded border border-[var(--border-color)] cursor-pointer ${
+                  value?.toUpperCase?.() === c.toUpperCase() ? 'ring-2 ring-[var(--accent)]' : ''
+                }`}
+                style={{ backgroundColor: c }}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RotationHandle({ el, isRotating, onStart }) {
+  return (
+    <div
+      onPointerDown={(e) => onStart(e, el)}
+      title="Drag to rotate (Hold Shift to snap 15°)"
+      className="absolute -top-8 left-1/2 -translate-x-1/2 flex flex-col items-center z-40 cursor-grab active:cursor-grabbing pointer-events-auto"
+    >
+      {isRotating && (
+        <span className="mb-1 px-1.5 py-0.5 rounded bg-[var(--accent)] text-[var(--accent-fg)] text-[10px] font-bold shadow-md whitespace-nowrap">
+          {Math.round(el.rotation || 0)}°
+        </span>
+      )}
+      <div className="w-5 h-5 rounded-full bg-white border-2 border-violet-600 shadow-md flex items-center justify-center hover:scale-110 transition">
+        <RotateCw className="w-2.5 h-2.5 text-violet-700" />
+      </div>
+      <div className="w-px h-3 bg-violet-500/80" />
+    </div>
+  );
+}
+
+function ResizeHandles({ el, isRotating, onStart, onRotateStart }) {
   const handles = [
     { id: 'nw', className: '-top-1.5 -left-1.5 cursor-nwse-resize' },
     { id: 'ne', className: '-top-1.5 -right-1.5 cursor-nesw-resize' },
@@ -2192,6 +3534,7 @@ function ResizeHandles({ el, onStart }) {
 
   return (
     <>
+      {onRotateStart && <RotationHandle el={el} isRotating={isRotating} onStart={onRotateStart} />}
       {handles.map((h) => (
         <div
           key={h.id}
