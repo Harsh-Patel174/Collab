@@ -4,8 +4,6 @@ import {
   Plus,
   PanelLeftOpen,
   Kanban,
-  ListTodo,
-  Calendar,
   PenTool,
   FileText,
   Users,
@@ -30,23 +28,11 @@ import { useTheme } from '../context/ThemeContext';
 import { api } from '../lib/api';
 import { SpaceIcon } from './Modals';
 
-const VIEW_TABS = [
-  { id: 'board', label: 'Board', icon: Kanban },
-  { id: 'list', label: 'List', icon: ListTodo },
-  { id: 'calendar', label: 'Calendar', icon: Calendar },
-  { id: 'canvas', label: 'Canvas', icon: PenTool },
-  { id: 'docs', label: 'Docs', icon: FileText },
-  { id: 'chat', label: 'Chats', icon: MessageSquare },
-  { id: 'team', label: 'Team', icon: Users },
-];
-
 export default function TopBar({
   sidebarCollapsed,
   onExpandSidebar,
   activeProject,
-  activeView,
   onSelectView,
-  unreadChatCount = 0,
   searchQuery,
   onSearchChange,
   onQuickCreateTask,
@@ -317,34 +303,6 @@ export default function TopBar({
               <Settings2 className="w-3.5 h-3.5" />
             </button>
           )}
-        </div>
-
-        {/* View Switcher Tabs */}
-        <div className="hidden md:flex items-center gap-1 ml-3 bg-[var(--bg-app)] p-1 rounded-lg border border-[var(--border-color)]">
-          {VIEW_TABS.map((tab) => {
-            const Icon = tab.icon;
-            const active = activeView === tab.id;
-            const showChatBadge = tab.id === 'chat' && unreadChatCount > 0;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => onSelectView(tab.id)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium transition cursor-pointer relative ${
-                  active
-                    ? 'bg-[var(--bg-elevated)] text-[var(--text-primary)] font-semibold shadow-sm border-b-2 border-[var(--accent)]'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
-                }`}
-              >
-                <Icon className={`w-3.5 h-3.5 ${active ? 'text-[var(--accent)]' : ''}`} />
-                {tab.label}
-                {showChatBadge && (
-                  <span className="min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
-                    {unreadChatCount > 99 ? '99+' : unreadChatCount}
-                  </span>
-                )}
-              </button>
-            );
-          })}
         </div>
       </div>
 
