@@ -24,6 +24,7 @@ import {
   UserCheck,
   UserPlus,
   Trash2,
+  AtSign,
 } from 'lucide-react';
 import { useTheme } from '../context/ThemeContext';
 import { api } from '../lib/api';
@@ -95,6 +96,7 @@ export default function TopBar({
   };
 
   const getNotifIcon = (type) => {
+    if (type === 'mention') return <AtSign className="w-3 h-3 text-amber-400" />;
     if (type === 'task_assigned') return <UserCheck className="w-3 h-3 text-[var(--accent)]" />;
     if (type === 'task_comment' || type === 'chat_message')
       return <MessageSquare className="w-3 h-3 text-sky-400" />;

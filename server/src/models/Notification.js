@@ -13,6 +13,7 @@ const notificationSchema = new mongoose.Schema(
         'task_comment',
         'task_status',
         'chat_message',
+        'mention',
         'workspace_invite',
         'role_updated',
       ],

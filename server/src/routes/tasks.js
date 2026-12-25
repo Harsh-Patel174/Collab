@@ -1,8 +1,10 @@
 import express from 'express';
 import { Task } from '../models/Task.js';
 import { Project } from '../models/Project.js';
+import { Workspace } from '../models/Workspace.js';
 import { requireAuth } from '../middleware/auth.js';
 import { notifyMany } from '../utils/notify.js';
+import { extractMentionedUserIds } from '../utils/mentions.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -207,12 +209,34 @@ router.post('/:id/comments', async (req, res) => {
 
     const populated = await populateTask(Task.findById(task._id));
     const io = req.app.get('io');
+    const proj = await Project.findById(task.project);
+    const ws = proj?.workspace
+      ? await Workspace.findById(proj.workspace).populate('members.user', 'name email')
+      : null;
+
+    const mentionedIds = extractMentionedUserIds(text.trim(), ws?.members || []);
+    if (mentionedIds.length > 0) {
+      await notifyMany({
+        io,
+        recipients: mentionedIds,
+        actor: req.user._id,
+        workspace: proj?.workspace || null,
+        project: task.project,
+        type: 'mention',
+        title: `mentioned you in "${task.title}"`,
+        message: text.trim().slice(0, 140),
+        entityType: 'task',
+        entityId: task._id,
+      });
+    }
+
+    const mentionSet = new Set(mentionedIds.map(String));
     const recipients = [
       ...(task.assignees || []),
       ...(task.createdBy ? [task.createdBy] : []),
-    ];
+    ].filter((id) => !mentionSet.has(String(id._id || id)));
+
     if (recipients.length > 0) {
-      const proj = await Project.findById(task.project);
       await notifyMany({
         io,
         recipients,
@@ -243,28 +267,7 @@ router.delete('/:id/comments/:commentId', async (req, res) => {
     await task.save();
 
     const populated = await populateTask(Task.findById(task._id));
-    const io = req.app.get('io');
-    const recipients = [
-      ...(task.assignees || []),
-      ...(task.createdBy ? [task.createdBy] : []),
-    ];
-    if (recipients.length > 0) {
-      const proj = await Project.findById(task.project);
-      await notifyMany({
-        io,
-        recipients,
-        actor: req.user._id,
-        workspace: proj?.workspace || null,
-        project: task.project,
-        type: 'task_comment',
-        title: `commented on "${task.title}"`,
-        message: text.trim().slice(0, 140),
-        entityType: 'task',
-        entityId: task._id,
-      });
-    }
-
-    io?.to(`project:${task.project}`).emit('task:updated', populated);
+    req.app.get('io')?.to(`project:${task.project}`).emit('task:updated', populated);
     res.json({ task: populated });
   } catch (err) {
     res.status(500).json({ error: err.message });

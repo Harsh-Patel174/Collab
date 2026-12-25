@@ -4,6 +4,7 @@ import { ChatMessage } from '../models/ChatMessage.js';
 import { Workspace } from '../models/Workspace.js';
 import { requireAuth } from '../middleware/auth.js';
 import { notifyMany } from '../utils/notify.js';
+import { extractMentionedUserIds } from '../utils/mentions.js';
 
 const router = express.Router();
 router.use(requireAuth);
@@ -12,6 +13,8 @@ const populateMessage = (query) =>
   query
     .populate('sender', 'name email avatarColor title')
     .populate('readBy', 'name avatarColor')
+    .populate('pinnedBy', 'name avatarColor')
+    .populate('mentions', 'name email avatarColor')
     .populate('linkedTaskId', 'title status priority')
     .populate('linkedCanvasId', 'title');
 
@@ -179,10 +182,53 @@ router.get('/channels/:channelId/messages', async (req, res) => {
       });
     }
 
-    const messages = await populateMessage(
-      ChatMessage.find({ channel: channelId }).sort({ createdAt: 1 }).limit(200)
+    const [messages, pinnedMessages] = await Promise.all([
+      populateMessage(
+        ChatMessage.find({ channel: channelId, parentMessage: null })
+          .sort({ createdAt: 1 })
+          .limit(200)
+      ),
+      populateMessage(
+        ChatMessage.find({ channel: channelId, parentMessage: null, pinned: true }).sort({
+          pinnedAt: -1,
+        })
+      ),
+    ]);
+    res.json({ messages, pinnedMessages });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Get threaded replies for a parent message
+router.get('/messages/:id/replies', async (req, res) => {
+  try {
+    const parent = await populateMessage(ChatMessage.findById(req.params.id));
+    if (!parent) return res.status(404).json({ error: 'Parent message not found' });
+
+    const replies = await populateMessage(
+      ChatMessage.find({ parentMessage: parent._id }).sort({ createdAt: 1 })
     );
-    res.json({ messages });
+    res.json({ parent, replies });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
+});
+
+// Toggle pinned state on a message
+router.post('/messages/:id/pin', async (req, res) => {
+  try {
+    const msg = await ChatMessage.findById(req.params.id);
+    if (!msg) return res.status(404).json({ error: 'Message not found' });
+
+    msg.pinned = !msg.pinned;
+    msg.pinnedBy = msg.pinned ? req.user._id : null;
+    msg.pinnedAt = msg.pinned ? new Date() : null;
+    await msg.save();
+
+    const populated = await populateMessage(ChatMessage.findById(msg._id));
+    req.app.get('io')?.to(`channel:${msg.channel}`).emit('chat:message_updated', populated);
+    res.json({ message: populated });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
@@ -218,27 +264,79 @@ router.post('/channels/:channelId/read', async (req, res) => {
   }
 });
 
-// Send a message
+// Send a message (supports text, attachments/voice notes, code snippets, @mentions, and thread replies)
 router.post('/channels/:channelId/messages', async (req, res) => {
   try {
-    const { text, linkedTaskId, linkedCanvasId } = req.body;
-    if (!text?.trim()) return res.status(400).json({ error: 'Message text is required' });
+    const {
+      text = '',
+      attachments = [],
+      parentMessage = null,
+      linkedTaskId = null,
+      linkedCanvasId = null,
+    } = req.body;
+
+    const trimmedText = String(text || '').trim();
+    const safeAttachments = Array.isArray(attachments)
+      ? attachments
+          .filter((a) => a && a.kind && a.data)
+          .slice(0, 6)
+          .map((a) => ({
+            kind: a.kind,
+            name: String(a.name || ''),
+            mimeType: String(a.mimeType || ''),
+            size: Number(a.size || 0),
+            data: String(a.data),
+            duration: Number(a.duration || 0),
+            language: String(a.language || ''),
+          }))
+      : [];
+
+    if (!trimmedText && safeAttachments.length === 0) {
+      return res.status(400).json({ error: 'Message text or attachment is required' });
+    }
 
     const channel = await ChatChannel.findById(req.params.channelId);
     if (!channel) return res.status(404).json({ error: 'Channel not found' });
+
+    let parentDoc = null;
+    if (parentMessage) {
+      parentDoc = await ChatMessage.findById(parentMessage);
+      if (!parentDoc) return res.status(404).json({ error: 'Parent thread message not found' });
+    }
+
+    const ws = await Workspace.findById(channel.workspace).populate('members.user', 'name email');
+    const mentionedIds = extractMentionedUserIds(trimmedText, ws?.members || []);
 
     const msg = await ChatMessage.create({
       channel: channel._id,
       workspace: channel.workspace,
       sender: req.user._id,
-      text: text.trim(),
+      text: trimmedText,
+      attachments: safeAttachments,
+      mentions: mentionedIds,
+      parentMessage: parentDoc ? parentDoc._id : null,
       linkedTaskId: linkedTaskId || null,
       linkedCanvasId: linkedCanvasId || null,
     });
 
     const populated = await populateMessage(ChatMessage.findById(msg._id));
     const io = req.app.get('io');
-    io?.to(`channel:${channel._id}`).emit('chat:message', populated);
+
+    if (parentDoc) {
+      parentDoc.replyCount = (parentDoc.replyCount || 0) + 1;
+      parentDoc.lastReplyAt = new Date();
+      await parentDoc.save();
+      const populatedParent = await populateMessage(ChatMessage.findById(parentDoc._id));
+      io?.to(`channel:${channel._id}`).emit('chat:thread_reply', {
+        parentId: String(parentDoc._id),
+        reply: populated,
+        parent: populatedParent,
+      });
+      io?.to(`channel:${channel._id}`).emit('chat:message_updated', populatedParent);
+    } else {
+      io?.to(`channel:${channel._id}`).emit('chat:message', populated);
+    }
+
     io?.to(`workspace:${channel.workspace}`).emit('chat:notification', {
       channelId: channel._id,
       channelType: channel.type,
@@ -247,29 +345,58 @@ router.post('/channels/:channelId/messages', async (req, res) => {
       message: populated,
     });
 
-    if (channel.type === 'dm') {
+    const previewText =
+      trimmedText.slice(0, 140) ||
+      (safeAttachments[0]?.kind === 'voice'
+        ? 'Sent a voice note'
+        : safeAttachments[0]?.kind === 'code'
+        ? `Shared code snippet: ${safeAttachments[0].name || safeAttachments[0].language || 'code'}`
+        : safeAttachments[0]?.name
+        ? `Shared ${safeAttachments[0].name}`
+        : 'Sent an attachment');
+
+    if (mentionedIds.length > 0) {
       await notifyMany({
         io,
-        recipients: channel.participants || [],
+        recipients: mentionedIds,
+        actor: req.user._id,
+        workspace: channel.workspace,
+        type: 'mention',
+        title: `mentioned you in ${channel.type === 'dm' ? 'a DM' : `#${channel.name}`}`,
+        message: previewText,
+        entityType: 'chat',
+        entityId: channel._id,
+      });
+    }
+
+    const mentionSet = new Set(mentionedIds.map(String));
+    if (channel.type === 'dm') {
+      const dmRecipients = (channel.participants || []).filter(
+        (id) => !mentionSet.has(String(id._id || id))
+      );
+      await notifyMany({
+        io,
+        recipients: dmRecipients,
         actor: req.user._id,
         workspace: channel.workspace,
         type: 'chat_message',
         title: 'sent you a direct message',
-        message: text.trim().slice(0, 140),
+        message: previewText,
         entityType: 'chat',
         entityId: channel._id,
       });
     } else {
-      const ws = await Workspace.findById(channel.workspace);
-      const wsRecipients = (ws?.members || []).map((m) => m.user);
+      const wsRecipients = (ws?.members || [])
+        .map((m) => m.user?._id || m.user)
+        .filter((id) => !mentionSet.has(String(id)));
       await notifyMany({
         io,
         recipients: wsRecipients,
         actor: req.user._id,
         workspace: channel.workspace,
         type: 'chat_message',
-        title: `posted in #${channel.name}`,
-        message: text.trim().slice(0, 140),
+        title: parentDoc ? `replied in #${channel.name}` : `posted in #${channel.name}`,
+        message: previewText,
         entityType: 'chat',
         entityId: channel._id,
       });
@@ -348,8 +475,23 @@ router.delete('/messages/:id', async (req, res) => {
     }
 
     const channelId = msg.channel;
+    const parentId = msg.parentMessage;
     await ChatMessage.findByIdAndDelete(msg._id);
-    req.app.get('io')?.to(`channel:${channelId}`).emit('chat:message_deleted', { messageId: msg._id });
+    if (!parentId) {
+      await ChatMessage.deleteMany({ parentMessage: msg._id });
+    } else {
+      const parentDoc = await ChatMessage.findById(parentId);
+      if (parentDoc) {
+        parentDoc.replyCount = Math.max(0, (parentDoc.replyCount || 1) - 1);
+        await parentDoc.save();
+        const populatedParent = await populateMessage(ChatMessage.findById(parentDoc._id));
+        req.app.get('io')?.to(`channel:${channelId}`).emit('chat:message_updated', populatedParent);
+      }
+    }
+    req.app.get('io')?.to(`channel:${channelId}`).emit('chat:message_deleted', {
+      messageId: msg._id,
+      parentMessage: parentId || null,
+    });
     res.json({ success: true });
   } catch (err) {
     res.status(500).json({ error: err.message });

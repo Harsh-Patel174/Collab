@@ -722,6 +722,7 @@ function CollabeApp() {
             <ChatView
               user={user}
               workspace={activeWorkspace}
+              activeProject={activeProject}
               tasks={tasks}
               canvases={canvases}
               unreadByChannel={unreadByChannel}

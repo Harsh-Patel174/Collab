@@ -71,8 +71,18 @@ if (fs.existsSync(clientIndexHtml)) {
   });
 }
 
-// Track active collaborators per board
+// Track active collaborators per board & active WebRTC huddle participants per room
 const boardPresence = new Map();
+const huddleRooms = new Map(); // roomId -> Map<socketId, participant>
+
+const emitHuddleRoomState = (io, roomId, workspaceId) => {
+  const room = huddleRooms.get(roomId);
+  const participants = room ? Array.from(room.values()) : [];
+  io.to(`huddle:${roomId}`).emit('huddle:participants', { roomId, participants });
+  if (workspaceId) {
+    io.to(`workspace:${workspaceId}`).emit('huddle:room-updated', { roomId, participants });
+  }
+};
 
 io.on('connection', (socket) => {
   socket.on('project:join', (projectId) => {
@@ -171,12 +181,111 @@ io.on('connection', (socket) => {
     });
   });
 
+  // WebRTC Huddle Signaling (audio / video / screen share)
+  socket.on('huddle:get-state', ({ roomIds = [] }) => {
+    const state = {};
+    for (const rid of roomIds) {
+      const map = huddleRooms.get(rid);
+      if (map && map.size > 0) state[rid] = Array.from(map.values());
+    }
+    socket.emit('huddle:state-snapshot', state);
+  });
+
+  socket.on('huddle:join', ({ roomId, workspaceId, user, audioEnabled = true, videoEnabled = false, screenSharing = false }) => {
+    if (!roomId || !user) return;
+    const prevRoomId = socket.data.huddleRoomId;
+    const prevWorkspaceId = socket.data.huddleWorkspaceId;
+    if (prevRoomId && prevRoomId !== roomId) {
+      socket.leave(`huddle:${prevRoomId}`);
+      const prevMap = huddleRooms.get(prevRoomId);
+      if (prevMap) {
+        prevMap.delete(socket.id);
+        if (prevMap.size === 0) huddleRooms.delete(prevRoomId);
+        io.to(`huddle:${prevRoomId}`).emit('huddle:user-left', { socketId: socket.id, roomId: prevRoomId });
+        emitHuddleRoomState(io, prevRoomId, prevWorkspaceId);
+      }
+    }
+
+    socket.join(`huddle:${roomId}`);
+    socket.data.huddleRoomId = roomId;
+    socket.data.huddleWorkspaceId = workspaceId || null;
+
+    if (!huddleRooms.has(roomId)) huddleRooms.set(roomId, new Map());
+    const map = huddleRooms.get(roomId);
+    const existingPeers = Array.from(map.values()).filter((p) => p.socketId !== socket.id);
+
+    const participant = {
+      socketId: socket.id,
+      userId: user.id || user._id,
+      name: user.name || 'Teammate',
+      avatarColor: user.avatarColor || '#E5A93C',
+      audioEnabled: Boolean(audioEnabled),
+      videoEnabled: Boolean(videoEnabled),
+      screenSharing: Boolean(screenSharing),
+    };
+    map.set(socket.id, participant);
+
+    socket.emit('huddle:peers', { roomId, peers: existingPeers });
+    socket.to(`huddle:${roomId}`).emit('huddle:user-joined', { roomId, peer: participant });
+    emitHuddleRoomState(io, roomId, workspaceId);
+  });
+
+  socket.on('huddle:signal', ({ to, roomId, signal }) => {
+    if (!to || !signal) return;
+    io.to(to).emit('huddle:signal', {
+      from: socket.id,
+      roomId,
+      signal,
+    });
+  });
+
+  socket.on('huddle:media-state', ({ roomId, workspaceId, audioEnabled, videoEnabled, screenSharing }) => {
+    if (!roomId || !huddleRooms.has(roomId)) return;
+    const map = huddleRooms.get(roomId);
+    const existing = map.get(socket.id);
+    if (!existing) return;
+    if (audioEnabled !== undefined) existing.audioEnabled = Boolean(audioEnabled);
+    if (videoEnabled !== undefined) existing.videoEnabled = Boolean(videoEnabled);
+    if (screenSharing !== undefined) existing.screenSharing = Boolean(screenSharing);
+    emitHuddleRoomState(io, roomId, workspaceId || socket.data.huddleWorkspaceId);
+  });
+
+  socket.on('huddle:leave', ({ roomId, workspaceId }) => {
+    const rid = roomId || socket.data.huddleRoomId;
+    const wid = workspaceId || socket.data.huddleWorkspaceId;
+    if (!rid) return;
+    socket.leave(`huddle:${rid}`);
+    if (socket.data.huddleRoomId === rid) {
+      socket.data.huddleRoomId = null;
+      socket.data.huddleWorkspaceId = null;
+    }
+    const map = huddleRooms.get(rid);
+    if (map) {
+      map.delete(socket.id);
+      if (map.size === 0) huddleRooms.delete(rid);
+      io.to(`huddle:${rid}`).emit('huddle:user-left', { socketId: socket.id, roomId: rid });
+      emitHuddleRoomState(io, rid, wid);
+    }
+  });
+
   socket.on('disconnect', () => {
     const boardId = socket.data.boardId;
     if (boardId && boardPresence.has(boardId)) {
       const map = boardPresence.get(boardId);
       map.delete(socket.id);
       io.to(`board:${boardId}`).emit('board:presence', Array.from(map.values()));
+    }
+    const huddleRoomId = socket.data.huddleRoomId;
+    const huddleWorkspaceId = socket.data.huddleWorkspaceId;
+    if (huddleRoomId && huddleRooms.has(huddleRoomId)) {
+      const map = huddleRooms.get(huddleRoomId);
+      map.delete(socket.id);
+      if (map.size === 0) huddleRooms.delete(huddleRoomId);
+      io.to(`huddle:${huddleRoomId}`).emit('huddle:user-left', {
+        socketId: socket.id,
+        roomId: huddleRoomId,
+      });
+      emitHuddleRoomState(io, huddleRoomId, huddleWorkspaceId);
     }
   });
 });

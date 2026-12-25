@@ -91,11 +91,13 @@ export const api = {
   updateChatChannel: (id, body) => request(`/chats/channels/${id}`, { method: 'PUT', body: JSON.stringify(body) }),
   deleteChatChannel: (id) => request(`/chats/channels/${id}`, { method: 'DELETE' }),
   getChatMessages: (channelId) => request(`/chats/channels/${channelId}/messages`),
+  getChatThreadReplies: (messageId) => request(`/chats/messages/${messageId}/replies`),
   markChatChannelRead: (channelId) =>
     request(`/chats/channels/${channelId}/read`, { method: 'POST' }),
   sendChatMessage: (channelId, body) =>
     request(`/chats/channels/${channelId}/messages`, { method: 'POST', body: JSON.stringify(body) }),
   editChatMessage: (id, text) => request(`/chats/messages/${id}`, { method: 'PUT', body: JSON.stringify({ text }) }),
+  togglePinChatMessage: (id) => request(`/chats/messages/${id}/pin`, { method: 'POST' }),
   reactChatMessage: (id, emoji) =>
     request(`/chats/messages/${id}/react`, { method: 'POST', body: JSON.stringify({ emoji }) }),
   deleteChatMessage: (id) => request(`/chats/messages/${id}`, { method: 'DELETE' }),
